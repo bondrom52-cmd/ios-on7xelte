@@ -147,7 +147,7 @@ static void draw_text(unsigned row, const char *s)
 {
     volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)FB_BASE;
     const unsigned scale = 3, top = 24 + row * 32, left = 24;
-    if (row >= 12) return;
+    if (row >= 36) return;
     for (unsigned col = 0; s[col] && col < 48; ++col) {
         const uint8_t *g = glyph_for(s[col]);
         for (unsigned y = 0; y < 7; ++y)

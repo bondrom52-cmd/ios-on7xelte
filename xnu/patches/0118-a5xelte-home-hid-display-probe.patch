@@ -259,8 +259,8 @@
  	int native = 0;
  	PE_parse_boot_argn("sweetfb_native", &native, sizeof(native));
 +#if defined(ARM64_BOARD_CONFIG_A5XELTE)
-+	fLogicalW = 1080;
-+	fLogicalH = 1920;
++	fLogicalW = 720;
++	fLogicalH = 1280;
 +	fOffX = fOffY = 0;
 +#else
  	fLogicalW = native ? 1080 : 1125;

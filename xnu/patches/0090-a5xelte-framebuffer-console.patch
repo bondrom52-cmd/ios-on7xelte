@@ -12,11 +12,11 @@
 +
 +/* The bootstrap TTBR0 maps DECON scanout VA=PA until arm_vm_init. */
 +#define A5_FB ((volatile uint32_t *)(uintptr_t)0x67000000)
-+#define A5_STRIDE 1080u
++#define A5_STRIDE 720u
 +#define A5_SCALE 2u
 +#define A5_ROW_HEIGHT (16u * A5_SCALE)
 +#define A5_COL_WIDTH (8u * A5_SCALE)
-+#define A5_COLS (1080u / A5_COL_WIDTH)
++#define A5_COLS (720u / A5_COL_WIDTH)
 +extern unsigned char iso_font[256 * 16];
 +static unsigned int a5_row = 4, a5_col, a5_active = 1, a5_panicking;
 +
@@ -43,7 +43,7 @@
 +	}
 +	if (c == '\n' || a5_col >= A5_COLS) {
 +		a5_col = 0;
-+		a5_row = (a5_row + 1) % (1920u / A5_ROW_HEIGHT);
++		a5_row = (a5_row + 1) % (1280u / A5_ROW_HEIGHT);
 +		a5_clear_row();
 +		if (c == '\n') {
 +			return;

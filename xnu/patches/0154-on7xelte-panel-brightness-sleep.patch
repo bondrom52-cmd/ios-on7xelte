@@ -72,7 +72,7 @@
 +	uint32_t resol = r[ON7_DSIM_RESOL / 4];
 +	uint32_t fifo = r[ON7_DSIM_FIFOCTRL / 4];
 +	IOLog("ON7 BL: DSIM0 RESOL 0x%08x FIFOCTRL 0x%08x\n", resol, fifo);
-+	if ((resol & 0xfff) != 1080 || ((resol >> 16) & 0xfff) != 1920) {
++	if ((resol & 0xfff) != 720 || ((resol >> 16) & 0xfff) != 1280) {
 +		IOLog("ON7 BL: DSIM0 is not driving the 1080x1920 panel, no brightness control\n");
 +		return false;
 +	}

@@ -39,7 +39,7 @@
 +	adrp	x3, EXT(iso_font)@page
 +	add	x3, x3, EXT(iso_font)@pageoff
 +	MOV64	x4, 0x67000000
-+	mov	x5, #4320
++	mov	x5, #2880
 +	madd	x4, x2, x5, x4
 +	add	x4, x4, x1, lsl #2
 +La5_text_next_char:
@@ -55,7 +55,7 @@
 +	lsl	w11, w11, w10
 +	tst	w9, w11
 +	b.eq	La5_text_skip_pixel
-+	mov	x13, #8640
++	mov	x13, #5760
 +	madd	x12, x8, x13, x4
 +	add	x12, x12, x10, lsl #3
 +	mov	w14, #-1

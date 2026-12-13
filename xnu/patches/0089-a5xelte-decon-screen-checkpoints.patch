@@ -8,7 +8,7 @@
 +	MOV64	x10, 0x6705d0c0
 +	MOV64	x11, 0xff00ff00
 +	mov		x12, #21
-+	mov		x15, #4320
++	mov		x15, #2880
 +La5_entry_row:
 +	mov		x14, x10
 +	mov		x13, #36
@@ -62,7 +62,7 @@
 +	MOV64	x10, 0x6707ecc0
 +	MOV64	x11, 0xff0000ff
 +	mov		x12, #21
-+	mov		x15, #4320
++	mov		x15, #2880
 +La5_mmu_row:
 +	mov		x14, x10
 +	mov		x13, #36

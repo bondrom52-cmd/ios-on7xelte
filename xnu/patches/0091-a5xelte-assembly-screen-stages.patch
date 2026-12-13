@@ -9,7 +9,7 @@
 +	MOV64	x10, 0x670a08c0
 +	MOV64	x11, 0xff00ffff
 +	mov	x12, #21
-+	mov	x15, #4320
++	mov	x15, #2880
 +La5_fp_enabled_row:
 +	mov	x14, x10
 +	mov	x13, #36
@@ -35,7 +35,7 @@
 +	MOV64	x10, 0x670c24c0
 +	MOV64	x11, 0xffff00ff
 +	mov	x12, #21
-+	mov	x15, #4320
++	mov	x15, #2880
 +La5_tunables_done_row:
 +	mov	x14, x10
 +	mov	x13, #36
@@ -63,7 +63,7 @@
 +	MOV64	x10, 0x670e40c0
 +	MOV64	x11, 0xffffff00
 +	mov	x12, #21
-+	mov	x15, #4320
++	mov	x15, #2880
 +La5_arm_init_jump_row:
 +	mov	x14, x10
 +	mov	x13, #36

@@ -50,9 +50,9 @@
 +	 * It does not fill boot_args.Video, so PE_current_console is empty.
 +	 * Keep the physical address out of the donor path. */
 +	fPhys = 0x67000000ULL;
-+	fWidth = 1080;
-+	fHeight = 1920;
-+	fRowBytes = 4320;
++	fWidth = 720;
++	fHeight = 1280;
++	fRowBytes = 2880;
 +#else
  	fPhys = video.v_baseAddr;
  	fWidth = (uint32_t)video.v_width;

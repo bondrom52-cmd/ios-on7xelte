@@ -43,14 +43,6 @@ static void line(unsigned row, const char *label, uint64_t value)
     a5_display_text(row, b);
 }
 
-static void line_s(unsigned row, const char *label, const char *text)
-{
-    char b[48];
-    char *p = cat(b, label);
-    cat(p, text);
-    a5_display_text(row, b);
-}
-
 static void delay_loops(unsigned loops)
 {
     volatile unsigned i;

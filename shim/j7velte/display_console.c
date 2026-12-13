@@ -161,21 +161,30 @@ static const uint8_t *glyph_for(char ch)
     return font[3].rows;
 }
 
+/*
+ * Each character paints its whole 18x21 cell, black, and puts the glyph
+ * strokes inside it.  The v13 photo showed white boxes separated by thin black
+ * gaps - the old code only painted the 15x21 glyph grid and left the 3-pixel
+ * inter-character column showing whatever was underneath, which reads as
+ * inverted text over a white splash.  Contiguous cells also make a broken
+ * glyph table obvious: if the font data were wrong, the row would come out as
+ * one solid white strip instead of letters.
+ */
 static void draw_text(unsigned row, const char *s)
 {
     volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)FB_BASE;
-    const unsigned scale = 3, top = 24 + row * 32, left = 24;
-    if (row >= 36) return;
-    for (unsigned col = 0; s[col] && col < 48; ++col) {
+    const unsigned scale = 3, cw = 5, cwpx = 15, pitchpx = 18, chpx = 21;
+    const unsigned top = 16 + row * 30, left = 12;
+    if (row >= 40) return;
+    for (unsigned col = 0; s[col] && col < 38; ++col) {
         const uint8_t *g = glyph_for(s[col]);
-        for (unsigned y = 0; y < 7; ++y)
-            for (unsigned x = 0; x < 5; ++x) {
-                uint32_t pixel = (g[y] & (1U << (4 - x))) ? 0xffffffffU : 0xff000000U;
-                for (unsigned sy = 0; sy < scale; ++sy)
-                    for (unsigned sx = 0; sx < scale; ++sx)
-                        fb[(top + y * scale + sy) * FB_WIDTH +
-                           left + col * 6 * scale + x * scale + sx] = pixel;
-            }
+        for (unsigned y = 0; y < chpx; ++y) {
+            uint32_t bits = g[y / scale];
+            volatile uint32_t *p = fb + (top + y) * FB_WIDTH + left + col * pitchpx;
+            for (unsigned x = 0; x < pitchpx; ++x)
+                p[x] = (x < cwpx && (bits & (1U << (cw - 1 - x / scale))))
+                       ? 0xffffffffU : 0xff000000U;
+        }
     }
 }
 

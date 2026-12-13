@@ -21,8 +21,7 @@ jobs:
           export CC=aarch64-linux-gnu-gcc
           export LD=aarch64-linux-gnu-ld
           export OBJCOPY=aarch64-linux-gnu-objcopy
-          ./shim/j7velte/build-xnu-boot.sh
-
+          bash ./shim/j7velte/build-xnu-boot.sh
       - name: header check
         run: |
           python3 - <<'PY'

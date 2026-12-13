@@ -1272,3 +1272,43 @@ What it took today (in order): 0058 HID services (Apple IOHIDFamily-1915 user cl
      cpu_init, before arm_vm_init.
   5. panic hook at top of panic_trap_to_debugger: va_copy + _doprnt(fmt, &copy, sweet_early_putc, 16).
   Verify with tools/xnu-cc.py (compile+symbols) and patch-order simulation before the single CI run.
+
+## >>> J7VELTE (SM-J701F, `j7velte`) - handoff 2026-12-13 <<<
+
+Port started from the on7xelte tree. New branch `j7velte` on
+`bondrom52-cmd/ios-on7xelte` (fork of furkan-karapinar/ios-on7xelte).
+
+### Device observations (measured, not guesses)
+- `j7velte` / SM-J701F, Exynos 7870, 8x Cortex-A53, Mali-T830 MP1.
+- aarch64 kernel, 32-bit Android userspace (`abilist armeabi-v7a,armeabi`).
+- 2.75 GiB RAM (`MemTotal 2890904 kB`), ~21 GiB userdata, bootloader `J701FXXUACUE4`.
+- Stock kernel `3.18.140-H-KERNEL_V1.0 #1 SMP PREEMPT Tue Aug 4 09:16:04 CEST 2020`.
+- Stock BOOT image: ANDROID! v1 header, page 2048, **kernel_size 2,097,264**, ramdisk = 5
+  bytes `dummy` at `0x201000`. Header-declared kernel is all the loader reads; the
+  ~11 MiB of ARM64 code after `0x201800` is a stale kernel from older firmware.
+- 8 board DTBs at `0x1335800`+ (LTN/SEA/MEA rev00/01/02A), ~116 KiB each; the
+  bootloader picks one via `lcdtype=4390912`.
+- `s3cfb.bootloaderfb=0x67000000`, `ess_setup=0x46000000`.
+- Panel 720x1280 (stride 2880) - not the Prime's 1080x1920.
+- Touch `melfas,mms_ts` @ `i2c 0x13840000`, keypad `coreriver,tc300-keypad` @ `0x13850000`.
+- Display blocks verified from the DTB: DECON `0x14830000`, DSIM `0x14800000`,
+  SYSMMU_DISP `0x14860000` - identical to on7xelte.
+
+### State
+- `shim/j7velte/` = on7xelte shim with panel geometry and RAM window changed
+  (`0x90000000..0xae000000`, above crypto/video carve-outs, below modem_if).
+- `.github/workflows/shim-j7velte.yml` builds the EL1 loader with
+  `aarch64-linux-gnu-gcc` and asserts the Samsung legacy Image header
+  (load `0x205000`, `ARMd`, <= 64 KiB).
+- CI run 49151805721 failed on a missing exec bit (Windows copy); fixed by
+  invoking the script through `bash`.
+
+### Unverified / next
+- `LOG_BASE 0x469ff000` inherited from on7xelte. j7velte bootargs mention
+  `sec_debug.base=0x100000@0x46e8e000`; the real log page may differ. Display
+  console is the primary channel either way.
+- Panel power handover assumes S-Boot leaves scanout running (`ON7_KEEP_SBOOT_SCANOUT=1`).
+- Touch/keypad HID glue not written yet.
+- Next: green shim build -> XNU via `xnu.yml` (`MACHINE_CONFIG=A5XELTE`) ->
+  `tools/mkpayload.py` -> HFS+ iOS root into `userdata` (destructive, needs the
+  user's explicit go-ahead at that step).

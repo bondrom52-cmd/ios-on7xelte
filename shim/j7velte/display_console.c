@@ -311,11 +311,17 @@ int a5_display_console_start(volatile uint64_t *log)
      */
     log[DISP_STATE] = 4;
     kick_scanout();
-    {
-        volatile uint32_t *keep = (volatile uint32_t *)(uintptr_t)FB_BASE;
-        for (unsigned i = 0; i < FB_WIDTH * FB_HEIGHT; ++i)
-            keep[i] = 0xff000000U;
-    }
+    /*
+     * No full-screen fill.  Report v13 proved the panel keeps scanning for
+     * seconds, but also that the earlier "dead after a few milliseconds"
+     * failures were caused by the fills themselves: with the MMU off every
+     * pixel is an uncached 4-byte store, so 3.6 MB is ~900k AXI transactions
+     * competing with DECON's read stream, and the FIFO underruns and stops.
+     * One text row is about 32 KB, which the panel absorbs comfortably, so the
+     * console draws rows and never floods the bus.  The black glyph cells give
+     * contrast over S-Boot's white splash, which is left visible as a check
+     * that the panel is still showing this framebuffer.
+     */
     draw_text(0, "ON7XELTE XNU");
     draw_text(1, "SBOOT SCANOUT KEPT");
     draw_text(2, "XNU ENTRY:");
@@ -412,6 +418,11 @@ int a5_display_console_start(volatile uint64_t *log)
 void a5_display_text(unsigned row, const char *s)
 {
     draw_text(row, s);
+}
+
+void a5_display_kick(void)
+{
+    kick_scanout();
 }
 
 void a5_display_flush(void)

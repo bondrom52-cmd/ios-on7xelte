@@ -50,15 +50,35 @@ _Static_assert(__builtin_offsetof(struct payload, segs) == 0x2a8, "payload layou
 _Static_assert(__builtin_offsetof(struct boot_args, CommandLine) == 108, "boot_args layout");
 _Static_assert(sizeof(struct boot_args) == 736, "boot_args size");
 
+/*
+ * Word-at-a-time: the MMU is off, so every access is Device-nGnRnE and each
+ * separate store is its own bus transaction.  A 16 MiB payload copied byte by
+ * byte is ~16M transactions; in 8-byte words it is 2M.  Segment bases and
+ * file offsets are page aligned, so the aligned path is the normal one.
+ */
 static void zero_bytes(uintptr_t dst, uint64_t size)
 {
-    volatile uint8_t *d = (volatile uint8_t *)dst;
-    for (uint64_t i = 0; i < size; ++i)
+    uint64_t words = (dst & 7) ? 0 : size / 8;
+    volatile uint64_t *d = (volatile uint64_t *)dst;
+    for (uint64_t i = 0; i < words; ++i)
         d[i] = 0;
+    volatile uint8_t *t = (volatile uint8_t *)(dst + words * 8);
+    for (uint64_t i = 0; i < size - words * 8; ++i)
+        t[i] = 0;
 }
 
 static void copy_bytes(uintptr_t dst, uintptr_t src, uint64_t size)
 {
+    if (((dst | src) & 7) == 0) {
+        uint64_t words = size / 8;
+        volatile uint64_t *d = (volatile uint64_t *)dst;
+        volatile const uint64_t *s = (volatile const uint64_t *)src;
+        for (uint64_t i = 0; i < words; ++i)
+            d[i] = s[i];
+        dst += words * 8;
+        src += words * 8;
+        size -= words * 8;
+    }
     volatile uint8_t *d = (volatile uint8_t *)dst;
     volatile const uint8_t *s = (volatile const uint8_t *)src;
     for (uint64_t i = 0; i < size; ++i)
@@ -119,6 +139,13 @@ static uint64_t embedded_length(const struct payload *p)
 uintptr_t a5_prepare_xnu(uintptr_t fdt, volatile uint64_t *log)
 {
     uint64_t rd_start, rd_end;
+    /*
+     * First instruction that matters: re-arm the scanout before anything slow
+     * runs.  Report v13 showed the panel keeps scanning for seconds, but the
+     * copy of a 16 MiB payload takes hundreds of milliseconds even at eight
+     * bytes per store, and the console must own the framebuffer by then.
+     */
+    a5_display_kick();
     log[10] = (uint64_t)-1;
     uintptr_t embed = (uintptr_t)_start + EMBED_OFFSET;
     uint64_t embed_len = (uintptr_t)_end <= embed ?

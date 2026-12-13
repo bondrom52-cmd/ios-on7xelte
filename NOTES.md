@@ -1484,6 +1484,10 @@ Port started from the on7xelte tree. New branch `j7velte` on
   bridge `'samsung,a5xelte-display'` -> `'samsung,j7velte-display'` (the ADT
   already publishes `samsung,j7velte-display`). Only valid because this branch
   builds for j7velte alone.
+- Also renamed the ADT eMMC node `j7velte-emmc` -> `a5xelte-emmc`: patch `0104`
+  looks up `/a5xelte-emmc` and requires `reg[0] == 0x13540000` (live DT has
+  `dwmmc1@13550000`, so the eMMC controller is the 0x13540000 one). The ADT is
+  packed locally by `mkpayload.py`, so this needs no kernel rebuild.
 - So `arm_vm_init`, pmap_bootstrap, the physmap, GICv2 mapping at
   `0x104E1000/0x104E2000`, fbcon, kexts and the BSD init path all complete on
   this board. The stage-7 silence was cosmetic.

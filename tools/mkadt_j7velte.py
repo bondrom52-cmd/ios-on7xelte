@@ -108,7 +108,7 @@ def build():
         ('height', mkadt.u32(1280)),
         ('stride', mkadt.u32(2880)),
     ]))
-    root.children.append(mkadt.node('j7velte-emmc', [
+    root.children.append(mkadt.node('a5xelte-emmc', [
         ('reg', mkadt.u64(0x13540000, 0x2000)),
     ]))
     return root

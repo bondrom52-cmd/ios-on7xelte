@@ -1303,12 +1303,54 @@ Port started from the on7xelte tree. New branch `j7velte` on
 - CI run 49151805721 failed on a missing exec bit (Windows copy); fixed by
   invoking the script through `bash`.
 
+### Display: solved (2026-12-13) [O]
+- Panel/timings read from the **live device tree** (`tar` of
+  `/sys/firmware/devicetree/base` in OrangeFox -> `live_dt.tar`,
+  parsed by `dt_show.py`; the DTBs inside `boot_stock.img` are the same
+  data but a byte-level walk of them was fragile).
+  - `ea8061s_hd`: `mode 0` (video), `resolution 720x1280`, `size 68x121 mm`,
+    `timing,h-porch = 48 56 4` (hbp/hfp/hsa), `timing,v-porch = 5 9 2`,
+    `timing,pms = 3 220 2`, `timing,dsi-hs-clk 477`, `timing,dsi-escape-clk 16`,
+    `timing,refresh 60`, `ddi_type 1`.
+  - `decon_fb@14830000`: `ip_ver 4`, `max_win 3`, `psr_mode 0` (video),
+    `trig_mode 0`, `dsi_mode 0`, `disp-vclk 64 MHz`, `disp-pll-clk 64 MHz`,
+    `disp-eclk 70 MHz`. Frame: 828 x 1296 x 60 Hz = 64.4 MHz pixel clock.
+  - `dsim@14800000`: `data_lane_cnt 4`, `lcd_info` phandle -> `ea8061s_hd`.
+- **Root cause of the one-frame console:** S-Boot hands off with the DECON
+  stopped after the frame in flight (`ENVID_F` per-frame-off). Stores to
+  `0x67000000` therefore reach the panel only until that frame is latched;
+  after that the panel holds the last image (the Samsung logo) forever.
+- **Fix (proven by report v8):** the same takeover the 7870 kernel performs
+  on a bootloader-owned video-mode scanout, no reads needed:
+  `VIDCON0 = 0x3` (ENVID|ENVID_F) + `DECON_UPDATE = 1`,
+  `VCLKCON0 = 0x101` (VLCKFREE|CLKVALUP, CLKVAL 0) + `VIDCON0 = 0x3` +
+  `DECON_UPDATE = 1`. v8 photo (user-confirmed): header text, green bar,
+  cyan bar, magenta bar - i.e. the scanout came back and kept scanning.
+- Consequence: the display is a **real, live console** now. No DSIM/PLL
+  reprogramming is needed for a usable early console; DECON keeps S-Boot's
+  DSIM video-mode setup, which already matches the panel.
+
+### Report lineage (all j7velte, CI `shim-j7velte`, flashed from OrangeFox)
+- v4 `49151997241`/`49152564215`: black clear + text, ~3 lines visible.
+- v5: no clear, early register reads -> nothing (Samsung logo).
+- v6 `49155901844`: proven prefix + DECON pokes + white flood -> first frame only.
+- v7 `49157327831`: register dump drawn first, then takeover kick -> logo only.
+- v8 `49158195387`: no reads at all, takeover kick, marker bars -> **all bars
+  visible, panel revived**.
+- v9 `49159131454`: live `CNTPCT_EL0` seconds counter + animated bar, then
+  DECON/DSIM reads after 3 s. Flashed to BOOT (sha256 verified
+  `47684E4A...30445`), photo pending.
+
 ### Unverified / next
 - `LOG_BASE 0x469ff000` inherited from on7xelte. j7velte bootargs mention
   `sec_debug.base=0x100000@0x46e8e000`; the real log page may differ. Display
   console is the primary channel either way.
-- Panel power handover assumes S-Boot leaves scanout running (`ON7_KEEP_SBOOT_SCANOUT=1`).
+- Whether DECON register *reads* are safe after the kick (v9 tests this).
 - Touch/keypad HID glue not written yet.
-- Next: green shim build -> XNU via `xnu.yml` (`MACHINE_CONFIG=A5XELTE`) ->
-  `tools/mkpayload.py` -> HFS+ iOS root into `userdata` (destructive, needs the
-  user's explicit go-ahead at that step).
+- XNU CI: run `49154192797` (macos-15-intel) never got a runner in 48 min;
+  cancelled and re-dispatched as **`49159308070`** (`macos-15`, default inputs,
+  `MACHINE_CONFIG=A5XELTE`, `DEVELOPMENT`). No XNU kernel artifact exists
+  locally yet.
+- Next: fold the v8 kick into `display_console.c` so XNU's console starts live;
+  then XNU build -> `tools/mkpayload.py` -> HFS+ iOS root into `userdata`
+  (destructive, needs the user's explicit go-ahead at that step).

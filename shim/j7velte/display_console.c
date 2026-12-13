@@ -100,6 +100,24 @@ static int poll(uintptr_t address, uint32_t bits, uint32_t want)
     return 0;
 }
 
+/*
+ * S-Boot stops the DECON at hand-off after the frame in flight (per-frame
+ * off), so stores to the framebuffer only reach the panel until that frame is
+ * latched and then never again (v4/v6: about three text rows, then a frozen
+ * image).  This is the takeover the 7870 kernel itself performs on a
+ * bootloader-owned video-mode scanout - verified on j7velte by report v8,
+ * which showed all marker bars after it.  Writes only: no register reads, so
+ * this cannot hang on a bus that is still being handed over.
+ */
+static void kick_scanout(void)
+{
+    wr(DECON + VIDCON0, BIT(1) | BIT(0));   /* ENVID | ENVID_F */
+    wr(DECON + UPDATE, BIT(0));
+    wr(DECON + VCLKCON0, BIT(8) | BIT(0));  /* VLCKFREE | CLKVALUP, CLKVAL 0 */
+    wr(DECON + VIDCON0, BIT(1) | BIT(0));
+    wr(DECON + UPDATE, BIT(0));
+}
+
 static void clean_fb(void)
 {
     uint64_t ctr;
@@ -283,6 +301,7 @@ int a5_display_console_start(volatile uint64_t *log)
      * the only output channel, so keep S-Boot's scanout and draw only.
      */
     log[DISP_STATE] = 4;
+    kick_scanout();
     {
         volatile uint32_t *keep = (volatile uint32_t *)(uintptr_t)FB_BASE;
         for (unsigned i = 0; i < FB_WIDTH * FB_HEIGHT; ++i)

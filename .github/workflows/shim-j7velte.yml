@@ -29,6 +29,13 @@ jobs:
           export LD=aarch64-linux-gnu-ld
           export OBJCOPY=aarch64-linux-gnu-objcopy
           bash ./shim/j7velte/build-probe.sh
+
+      - name: build display report
+        run: |
+          export CC=aarch64-linux-gnu-gcc
+          export LD=aarch64-linux-gnu-ld
+          export OBJCOPY=aarch64-linux-gnu-objcopy
+          bash ./shim/j7velte/build-hello.sh
       - name: header check
         run: |
           python3 - <<'PY'
@@ -54,4 +61,10 @@ jobs:
         with:
           name: probe-j7velte
           path: shim/j7velte/out/Image
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hello-j7velte
+          path: shim/j7velte/outhello/Image
           if-no-files-found: error

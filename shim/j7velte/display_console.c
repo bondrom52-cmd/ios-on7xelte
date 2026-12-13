@@ -379,3 +379,14 @@ int a5_display_console_start(volatile uint64_t *log)
     log[DISP_STATE] = 5;
     return 1;
 }
+
+/* Bring-up helpers: let a tiny report image reuse the console above. */
+void a5_display_text(unsigned row, const char *s)
+{
+    draw_text(row, s);
+}
+
+void a5_display_flush(void)
+{
+    clean_fb();
+}

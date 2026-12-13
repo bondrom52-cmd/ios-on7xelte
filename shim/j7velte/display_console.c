@@ -188,6 +188,33 @@ static void draw_text(unsigned row, const char *s)
     }
 }
 
+/*
+ * Coloured variant: glyph pixels only, no cell background, four times the
+ * linear size of a5_display_text (20x28 pixels per character, 29 per line).
+ * Report v15 uses it because the black cell background of the 3x version did
+ * not appear on the panel at all, and at 3x the text is too small to read from
+ * a photograph.  Drawing only the set bits also cuts the store count by about
+ * 60 percent, which matters while the MMU is off.
+ */
+void a5_display_text_colour(unsigned row, const char *s, uint32_t colour)
+{
+    volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)FB_BASE;
+    const unsigned scale = 4, cw = 5, cwpx = 20, pitchpx = 24, chpx = 28;
+    const unsigned top = 8 + row * 40, left = 8;
+    if (row >= 32) return;
+    for (unsigned col = 0; s[col] && col < 29; ++col) {
+        const uint8_t *g = glyph_for(s[col]);
+        for (unsigned y = 0; y < chpx; ++y) {
+            uint32_t bits = g[y / scale];
+            if (!bits) continue;
+            volatile uint32_t *p = fb + (top + y) * FB_WIDTH + left + col * pitchpx;
+            for (unsigned x = 0; x < cwpx; ++x)
+                if (bits & (1U << (cw - 1 - x / scale)))
+                    p[x] = colour;
+        }
+    }
+}
+
 static void enable_clocks(void)
 {
     /*

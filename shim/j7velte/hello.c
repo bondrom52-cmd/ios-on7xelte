@@ -1,35 +1,36 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * j7velte bring-up report, revision 14.
+ * j7velte bring-up report, revision 15.
  *
- * v13 settled the display question: five colour bands painted at t = 0, 0.5,
- * 1, 2 s and after a DECON re-arm all appeared, with the S-Boot splash intact
- * below them.  The panel keeps scanning out for seconds and accepts our
- * stores; the earlier "display dies after a few milliseconds" reports were
- * caused by the fills themselves.  With the MMU off every pixel is an uncached
- * 4-byte AXI write, so a 1.5 MB fill is ~400k transactions competing with
- * DECON's read stream and it underruns.  The same bytes in 46 KB bursts are
- * harmless.
+ * v14 proved the console works: all six rows drew, including "TEN TICKS OK
+ * 5S", so the panel keeps scanning for the whole five-second loop and the
+ * DECON re-arm is not needed more than once.  (The white ladder of bars was
+ * invisible because white bars on S-Boot's white splash are white.)
  *
- * v14 therefore tests what the console actually has to do from now on: draw
- * legible text, keep updating over five seconds, and read a register dump that
- * is taken at hand-off and printed at leisure.
+ * What is left is legibility.  At scale 3 the glyphs are 15x21 pixels and the
+ * black cell background I added did not appear on the panel, so the text reads
+ * as blobs.  v15 therefore:
+ *   - draws glyph pixels only, in colour, at scale 4 (20x28 pixels each),
+ *   - prints the six hand-off registers in blue,
+ *   - and paints three 64x64 squares at the bottom - 0xff000000, 0xffffffff,
+ *     0xffff0000 - which identify the pixel polarity beyond argument.
  *
- *   row 0   "J7VELTE V14 CONSOLE"
- *   row 1   "0123456789 ABCDEFXYZ"   glyph-table check
- *   row 4   "T 0.0S TICK 00"         rewritten every 500 ms, ten times
- *   row 6   "TEN TICKS OK 5S"        only if the loop finished
- *   rows 8+ DSIM/DECON values read at hand-off
- *   plus an 8-row white bar that moves down one step per tick, so the trail
- *   of bars is a permanent record of frames that really reached the panel.
+ * Squares, left to right: pixel 1, 2, 3.  If square 1 looks black the window
+ * is plain ARGB8888 and only the glyph scale was at fault.  If square 1 looks
+ * white and square 2 black, the window inverts luminance and the console must
+ * be written with inverted values.
  */
 #include <stdint.h>
 
-void a5_display_text(unsigned row, const char *s);
+void a5_display_text_colour(unsigned row, const char *s, uint32_t colour);
 
 #define FB_BASE   0x67000000UL
 #define FB_WIDTH  720U
 #define DECON     0x14830000UL
 #define DSIM      0x14800000UL
+
+#define RED   0xffff0000U
+#define BLUE  0xff0000ffU
+#define GREEN 0xff00ff00U
 
 static uint32_t rd(uintptr_t a) { return *(volatile uint32_t *)a; }
 
@@ -56,13 +57,13 @@ static void wait_ms(uint32_t frq, uint32_t ms)
     __asm__ volatile("" ::: "memory");
 }
 
-static void bar(unsigned y0)
+static void square(unsigned x0, unsigned y0, unsigned size, uint32_t colour)
 {
     volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)FB_BASE;
-    for (unsigned y = y0; y < y0 + 8; ++y) {
-        volatile uint32_t *p = fb + y * FB_WIDTH;
-        for (unsigned x = 24; x < 696; ++x)
-            p[x] = 0xffffffffU;
+    for (unsigned y = y0; y < y0 + size; ++y) {
+        volatile uint32_t *p = fb + y * FB_WIDTH + x0;
+        for (unsigned x = 0; x < size; ++x)
+            p[x] = colour;
     }
     __asm__ volatile("dsb sy" : : : "memory");
 }
@@ -78,22 +79,11 @@ static char *hex32(char *p, uint32_t v)
     return p;
 }
 
-static char *digits(char *p, unsigned v, unsigned width)
-{
-    for (unsigned i = width; i; --i) {
-        p[i - 1] = (char)('0' + v % 10);
-        v /= 10;
-    }
-    p[width] = 0;
-    return p + width;
-}
-
 void a5_hello(volatile uint64_t *status)
 {
     (void)status;
     const uint32_t frq = cntfrq() ? cntfrq() : 1000000U;
 
-    /* Taken before anything is drawn: this is the state S-Boot handed over. */
     static const struct { const char *name; uintptr_t addr; } regs[] = {
         { "CLKCTRL ", DSIM + 0x10 },
         { "DPHY    ", DSIM + 0x08 },
@@ -109,34 +99,26 @@ void a5_hello(volatile uint64_t *status)
         __asm__ volatile("" ::: "memory");
     }
 
-    a5_display_text(0, "J7VELTE V14 CONSOLE");
-    a5_display_text(1, "0123456789 ABCDEFXYZ");
-    a5_display_text(2, "HEARTBEAT:");
-    __asm__ volatile("" ::: "memory");
+    a5_display_text_colour(0, "J7VELTE V15", RED);
+    wait_ms(frq, 60);
+    a5_display_text_colour(1, "0123456789 ABCDEF", RED);
+    wait_ms(frq, 60);
+    a5_display_text_colour(2, "READABLE TEXT", GREEN);
+    wait_ms(frq, 60);
 
     char b[40];
-    for (unsigned i = 0; i < 10; ++i) {
-        wait_ms(frq, 500);
-        char *p = cat(b, "T ");
-        p = digits(p, i / 2, 1);
-        *p++ = '.';
-        p = digits(p, (i % 2) * 5, 1);
-        p = cat(p, "S TICK ");
-        digits(p, i, 2);
-        a5_display_text(4, b);
-        bar(480 + i * 40);
-        __asm__ volatile("" ::: "memory");
-    }
-
-    a5_display_text(6, "TEN TICKS OK 5S");
-    __asm__ volatile("" ::: "memory");
-
     for (unsigned i = 0; i < n; ++i) {
         char *p = cat(b, regs[i].name);
         hex32(p, val[i]);
-        a5_display_text(8 + i, b);
-        __asm__ volatile("" ::: "memory");
+        a5_display_text_colour(4 + i, b, BLUE);
+        wait_ms(frq, 60);
     }
+
+    a5_display_text_colour(11, "SQ1 SQ2 SQ3", RED);
+    wait_ms(frq, 60);
+    square(60, 1150, 64, 0xff000000U);   /* SQ1: black in ARGB8888 */
+    square(300, 1150, 64, 0xffffffffU);  /* SQ2: white in ARGB8888 */
+    square(540, 1150, 64, 0xffff0000U);  /* SQ3: red in ARGB8888 */
 
     for (;;) __asm__ volatile("wfe");
 }

@@ -9,6 +9,7 @@ int a5_display_console_start(volatile uint64_t *log);
 
 /* Bring-up helpers: let a tiny report image reuse the console above. */
 void a5_display_text(unsigned row, const char *s);
+void a5_display_text_colour(unsigned row, const char *s, uint32_t colour);
 void a5_display_flush(void);
 
 /*

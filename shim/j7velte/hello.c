@@ -120,8 +120,8 @@ void a5_hello(volatile uint64_t *status)
     /* Magenta block: visible only if the scanout came back. */
     block(560, 1000, 0xffc020c0U);
     line_s(14, "POST KICK MAGENTA");
-    line(15, "SAVED");
-    line(16, "DONE");
+    line_s(15, "SAVED");
+    line_s(16, "DONE");
 
     for (;;) __asm__ volatile("wfe");
 }

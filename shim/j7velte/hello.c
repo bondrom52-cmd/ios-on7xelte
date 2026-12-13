@@ -1,23 +1,22 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * j7velte bring-up report, revision 10.
+ * j7velte bring-up report, revision 11.
  *
- * v9 photo (user-confirmed): "J7VELTE V9 LIVE CONSOLE" and "SEC 0" visible,
- * everything written one second later missing - including the bar that only
- * appears at SEC 1. So the panel stops taking frames a few milliseconds after
- * hand-off, and a DECON VIDCON0 re-arm at t=0 does not bring it back.
+ * The v10 photo shows the top 520 rows filled black with only the title, and
+ * the untouched S-Boot splash below them: the fill and one text row landed,
+ * the fifteen dump rows did not.  v10 read the registers into a plain array
+ * and the compiler sank those loads into the drawing loop, so the first read
+ * of DSIM+0x04 happened after 1.5 MB of stores instead of at hand-off.  v9
+ * (no peripheral reads at all) also froze within a second.
  *
- * The remaining candidate is the MIPI DSI master: if S-Boot quits DSIM at
- * hand-off, DECON can be re-armed all day and no pixel leaves the SoC. v10
- * therefore spends the window reading the DSIM state (real 7870 offsets from
- * regs-dsim.h: LINK_STATUS 0x04, DPHY_STATUS 0x08, SWRST 0x0c, CLKCTRL 0x10,
- * ESCMODE 0x1c, RESOL 0x20, VPORCH 0x24, HPORCH 0x28, SYNC 0x2c,
- * CONFIG 0x30, PLLCTRL 0x94, SFR_CTRL 0x48) and then waits two seconds before
- * drawing a white bar. Bar present = the link survived; bar absent = the link
- * is dead and has to be brought up from scratch.
+ * v11 therefore reads - with explicit compiler barriers on both sides - every
+ * DSIM, DECON, PMU and clock-gate register that can explain the freeze, then
+ * draws them.  S-Boot's splash is deliberately left visible below the report
+ * as a reference that the panel is showing the real framebuffer.
  *
- * Reads happen before any pixel work, and only the top 520 rows are painted,
- * so the dump itself costs well under what v9's full-screen fill already proved
- * fits in the window.
+ * PMU 0x10484020 is the DISPAUD power-domain configuration and +4 its status:
+ * the Exynos autonomous power management can power the display domain down
+ * when DECON goes idle, which would explain a fixed, short window and why any
+ * register access afterwards hangs the CPU.
  */
 #include <stdint.h>
 
@@ -28,9 +27,9 @@ void a5_display_text(unsigned row, const char *s);
 #define FB_HEIGHT 1280U
 #define DECON     0x14830000UL
 #define DSIM      0x14800000UL
-
-#define VIDCON0   0x0000U
-#define TRIGCON   0x06b0U
+#define DISP_PMU  0x10484020UL
+#define DISP_CMU  0x148D0000UL
+#define MIF_CMU   0x10460000UL
 
 static uint32_t rd(uintptr_t a) { return *(volatile uint32_t *)a; }
 
@@ -87,33 +86,53 @@ void a5_hello(volatile uint64_t *status)
     (void)status;
 
     static const struct item regs[] = {
-        { "LINK     ", DSIM + 0x04 },
-        { "DPHY     ", DSIM + 0x08 },
-        { "SWRST    ", DSIM + 0x0c },
-        { "CLKCTRL  ", DSIM + 0x10 },
-        { "ESCMODE  ", DSIM + 0x1c },
-        { "RESOL    ", DSIM + 0x20 },
-        { "VPORCH   ", DSIM + 0x24 },
-        { "HPORCH   ", DSIM + 0x28 },
-        { "SYNC     ", DSIM + 0x2c },
-        { "CONFIG   ", DSIM + 0x30 },
-        { "INT      ", DSIM + 0x34 },
-        { "PLLCTRL  ", DSIM + 0x94 },
-        { "SFRCTRL  ", DSIM + 0x48 },
-        { "VIDCON0  ", DECON + VIDCON0 },
-        { "TRIGCON  ", DECON + TRIGCON },
+        { "LINK    ", DSIM + 0x04 },
+        { "DPHY    ", DSIM + 0x08 },
+        { "SWRST   ", DSIM + 0x0c },
+        { "CLKCTRL ", DSIM + 0x10 },
+        { "ESCMODE ", DSIM + 0x1c },
+        { "RESOL   ", DSIM + 0x20 },
+        { "VPORCH  ", DSIM + 0x24 },
+        { "HPORCH  ", DSIM + 0x28 },
+        { "SYNC    ", DSIM + 0x2c },
+        { "CONFIG  ", DSIM + 0x30 },
+        { "INTSRC  ", DSIM + 0x34 },
+        { "PLLCTRL ", DSIM + 0x94 },
+        { "SFRCTRL ", DSIM + 0x48 },
+        { "VIDCON0 ", DECON + 0x0000 },
+        { "VDOUTC0 ", DECON + 0x0004 },
+        { "TRIGCON ", DECON + 0x06b0 },
+        { "VIDCON1 ", DECON + 0x0600 },
+        { "VIDTCN4 ", DECON + 0x0620 },
+        { "SHADOWC ", DECON + 0x0030 },
+        { "PMUCFG  ", DISP_PMU + 0x00 },
+        { "PMUSTA  ", DISP_PMU + 0x04 },
+        { "CMUDSP  ", DISP_CMU + 0x081c },
+        { "CMUMIF  ", MIF_CMU + 0x0874 },
     };
     const unsigned n = sizeof(regs) / sizeof(regs[0]);
-    uint32_t val[16];
+    uint32_t val[24];
     char b[48];
 
-    /* All reads first: they are cheap and this is the only thing we cannot
-     * recover once the panel stops showing new frames. */
-    for (unsigned i = 0; i < n; ++i)
-        val[i] = rd(regs[i].addr);
+    /* Title first and tiny: if the reads below are what kills the CPU, the
+     * photo will show this one row over the untouched splash instead of a
+     * half-filled screen, which distinguishes "reads are fatal" from "the
+     * pipeline died while we were drawing". */
+    a5_display_text(0, "J7VELTE V11 STATE");
+    __asm__ volatile("" ::: "memory");
 
-    block(0, 520, 0xff101010U);
-    a5_display_text(0, "J7VELTE V10 DSIM DUMP");
+    /* Reads, in order, pinned before any bulk drawing.  This is the only
+     * observation taken while the display pipeline is known to be alive. */
+    for (unsigned i = 0; i < n; ++i) {
+        val[i] = rd(regs[i].addr);
+        __asm__ volatile("" ::: "memory");
+    }
+    __asm__ volatile("" ::: "memory");
+
+    uint32_t frq = cntfrq();
+
+    block(40, 640, 0xff101010U);
+    a5_display_text(0, "J7VELTE V11 STATE");
 
     for (unsigned i = 0; i < n; ++i) {
         char *p = cat(b, regs[i].name);
@@ -122,22 +141,20 @@ void a5_hello(volatile uint64_t *status)
     }
 
     {
-        char *p = cat(b, "CNTFRQ ");
-        dec(p, cntfrq());
+        char *p = cat(b, "CNTFRQ  ");
+        dec(p, frq);
         a5_display_text(n + 1, b);
     }
-    a5_display_text(n + 2, "BAR BELOW IF LINK ALIVE");
+    a5_display_text(n + 2, "BAR 2S LATER IF ALIVE");
 
-    /* Two seconds of nothing, then a bar nobody can have latched earlier. */
     {
-        uint32_t frq = cntfrq();
         uint64_t start = cntpct();
         uint64_t ticks = (uint64_t)(frq ? frq : 1) * 2;
         while (cntpct() - start < ticks)
             __asm__ volatile("yield");
     }
     block(1000, 1100, 0xffffffffU);
-    a5_display_text(n + 3, "TWO SECONDS LATER: WHITE BAR");
+    a5_display_text(n + 3, "TWO SECONDS PASSED");
 
     for (;;) __asm__ volatile("wfe");
 }

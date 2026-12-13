@@ -19,7 +19,7 @@ on:
         description: GitHub runner label (macos-15-intel when arm64 runners are out of capacity)
         default: macos-15
   push:
-    branches: [main, on7xelte/fix-7870-addresses]
+    branches: [main, on7xelte/fix-7870-addresses, j7velte]
     paths:
       - "xnu/patches/**"
       - ".github/workflows/xnu.yml"

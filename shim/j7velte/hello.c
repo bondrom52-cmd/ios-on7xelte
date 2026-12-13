@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  * j7velte bring-up display report. Reuses the on7xelte console, which keeps
  * S-Boot's scanout (ON7_KEEP_SBOOT_SCANOUT) and therefore only writes pixels.
+ *
+ * Revision 2: rows are drawn with multi-second gaps and the final bar comes
+ * last, so the photo tells us whether the panel keeps refreshing after S-Boot
+ * hands over (progress appears row by row) or latches a single frame.
  */
 #include <stdint.h>
 #include "display_console.h"
@@ -41,27 +45,63 @@ static void line_s(unsigned row, const char *label, const char *text)
     a5_display_text(row, b);
 }
 
+/* Wall-clock wait on the generic counter: no interrupts, no timer setup. */
+static void spin_ms(uint64_t ms)
+{
+    uint64_t freq, start, ticks;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    if (!freq) return;
+    ticks = freq * ms / 1000U;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(start));
+    for (;;) {
+        uint64_t now;
+        __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
+        if (now - start >= ticks) break;
+    }
+}
+
 void a5_hello(volatile uint64_t *status)
 {
     uint64_t adr = status[1], fdt = status[2], el = status[3];
     uint64_t sctlr = status[4], mpidr = status[5];
     int disp = a5_display_console_start(status);
+    uint64_t freq;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
 
     a5_display_text(0, "J7VELTE LOADER RUNNING");
     line(1, "ADR ", adr);
     line(2, "FDT ", fdt);
-    line(3, "EL ", el >> 2);
-    line(4, "SCTLR ", sctlr);
-    line(5, "MPIDR ", mpidr);
-    line(6, "DISP ", (uint64_t)(unsigned)disp);
-    if (sctlr & 1)
-        line_s(7, "MMU ", "ON");
-    else
-        line_s(7, "MMU ", "OFF");
-    line_s(8, "HALTED", "");
     a5_display_flush();
+    spin_ms(2000);
 
-    /* Solid bar at the bottom so "did anything run" is answerable at a glance. */
+    line(3, "EL ", el >> 2);
+    a5_display_flush();
+    spin_ms(2000);
+
+    line(4, "SCTLR ", sctlr);
+    a5_display_flush();
+    spin_ms(2000);
+
+    line(5, "MPIDR ", mpidr);
+    a5_display_flush();
+    spin_ms(2000);
+
+    line(6, "DISP ", (uint64_t)(unsigned)disp);
+    a5_display_flush();
+    spin_ms(2000);
+
+    line(7, "CNTFRQ ", freq);
+    a5_display_flush();
+    spin_ms(2000);
+
+    if (sctlr & 1)
+        line_s(8, "MMU ", "ON");
+    else
+        line_s(8, "MMU ", "OFF");
+    a5_display_flush();
+    spin_ms(2500);
+
+    /* Solid bar at the bottom so "did the last write land" is answerable. */
     {
         volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)0x67000000UL;
         for (unsigned y = 1180; y < 1240; ++y)

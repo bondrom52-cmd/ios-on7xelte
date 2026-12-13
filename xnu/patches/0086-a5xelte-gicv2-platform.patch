@@ -186,7 +186,7 @@
      "     'IOClass'         = SweetPlatformExpert;"
      "     'IOProviderClass' = IOPlatformExpertDevice;"
 +#if defined(ARM64_BOARD_CONFIG_A5XELTE)
-+    "     'IONameMatch'     = 'samsung,a5xelte';"
++    "     'IONameMatch'     = 'samsung,j7velte';"
 +#else
      "     'IONameMatch'     = 'xiaomi,sweet';"
 +#endif

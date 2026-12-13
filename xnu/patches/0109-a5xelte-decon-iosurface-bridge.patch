@@ -9,7 +9,7 @@
      "     'IOClass'         = AppleCLCD;"
      "     'IOProviderClass' = IOPlatformDevice;"
 +#if defined(ARM64_BOARD_CONFIG_A5XELTE)
-+    "     'IONameMatch'     = 'samsung,a5xelte-display';"
++    "     'IONameMatch'     = 'samsung,j7velte-display';"
 +#else
      "     'IONameMatch'     = 'sweet,display';"
 +#endif

@@ -1438,6 +1438,56 @@ Port started from the on7xelte tree. New branch `j7velte` on
   called `j7velte-fbcon`. Renamed back in `tools/mkadt_j7velte.py`; the kernel
   name is what the patch expects, so no kernel change was needed.
 
+### Why stage 7 is the last early mark (read the code, not the screen)
+- Patch `0090` replaces the A5XELTE early console: `sweet_early_mark()` returns
+  when `stage > 7` and `stage == 7` sets `a5_active = 0`. So the marks 8-20 that
+  patch `0012` adds (TTBR0 off, pmap_bootstrap, serial_init, fbcon) can never
+  appear. Screenshot silence after stage 7 is therefore expected and says
+  nothing about where the kernel died.
+- Patch `0082` also compiles out `sweet_early_map_final()` (the 32 MB VA alias
+  for the framebuffer, hardcoded to a5xelte's `0x9c000000`) for A5XELTE, so
+  there is no post-TTBR0 early console at all. The next visible output is the
+  fbcon console from patch `0003`, which needs the ADT node
+  **`a5xelte-fbcon`** with `reg`/`width`/`height`/`stride` (patch `0090` swaps
+  the node name for A5XELTE).
+- Because `0003` reads the geometry from the ADT, the fbcon text is correct for
+  720x1280 even with the pre-retarget kernel; the hardcoded 4320 only affects
+  the 0090 stage text and the 0092 assembly text.
+- ADT GIC for this board is already right: live DT node
+  `interrupt-controller@104E0000` has GICD `0x104E1000`/`0x1000`,
+  GICC `0x104E2000`/`0x1000` (`arm,cortex-a15-gic`), virtual timer PPI 27;
+  `mkadt_j7velte.py` publishes exactly that under `/arm-io/gic`.
+- v18 (`CC3CDD96...1D6E742`) = the same 49161643243 kernel re-packed with the
+  fixed ADT (node renamed `a5xelte-fbcon`) and flashed. Purpose: find out
+  whether `arm_vm_init` completes and the fbcon console comes up, without
+  spending another build. Flashed and verified.
+
+### v18 boots kernel startup, panics in the platform driver match (2026-12-13)
+- **Photo: the kernel's full kprintf console is live on the 720x1280 panel**
+  (fbcon via the ADT node), every line correct and unwrapped-wrong — the
+  2880-stride/720-wide console works. Log reaches
+  `Registered coredump handler for kernel`, `Initializing serial KDP`,
+  `iBoot version: j7velte-entry`, `SWEET PRNG: HMAC-SHA256 registered`,
+  `A5XELTE pthread: libpthread-514.100.2 registered`,
+  `A5XELTE AMFI: built-in interface registered`,
+  `Security policy loaded: Guarded vnode policy (vguard)`,
+  `keepsyms boot arg specified; keeping Linkedits segment for symbols.`
+- Then:
+  `panic(cpu 0 caller 0xfffffff0079fa8c4): Unable to find driver for this
+  platform: "samsung,j7velte". @IOPlatformExpert.cpp:2319`
+  followed by `handshake structure not initialized` and
+  `debug_log_init: Error!! gPanicBase is still not initialized`.
+- Cause: `iokit/KernelConfigTables.cpp` matches the platform expert on the
+  root ADT `compatible`; patch `0086` installs `'IONameMatch' =
+  'samsung,a5xelte'`. Our root node says `samsung,j7velte` first.
+- Fix (commit after v18): `0086` -> `'samsung,j7velte'`; `0109` display
+  bridge `'samsung,a5xelte-display'` -> `'samsung,j7velte-display'` (the ADT
+  already publishes `samsung,j7velte-display`). Only valid because this branch
+  builds for j7velte alone.
+- So `arm_vm_init`, pmap_bootstrap, the physmap, GICv2 mapping at
+  `0x104E1000/0x104E2000`, fbcon, kexts and the BSD init path all complete on
+  this board. The stage-7 silence was cosmetic.
+
 ### Unverified / next
 - `LOG_BASE 0x469ff000` inherited from on7xelte. j7velte bootargs mention
   `sec_debug.base=0x100000@0x46e8e000`; the real log page may differ. Display

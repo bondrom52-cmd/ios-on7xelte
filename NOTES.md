@@ -1303,7 +1303,12 @@ Port started from the on7xelte tree. New branch `j7velte` on
 - CI run 49151805721 failed on a missing exec bit (Windows copy); fixed by
   invoking the script through `bash`.
 
-### Display: solved (2026-12-13) [O]
+### Display: open again (2026-12-13) [O]
+- The section below was written after v8 and is **wrong about the conclusion**.
+  v8 (kick, then marker bars drawn immediately) showed every bar, but v9-v13
+  show that the panel stops accepting frames a short time after hand-off
+  regardless of the kick. Treat "Fix (proven by report v8)" as "works for the
+  first few ms only"; the register facts underneath it are still good.
 - Panel/timings read from the **live device tree** (`tar` of
   `/sys/firmware/devicetree/base` in OrangeFox -> `live_dt.tar`,
   parsed by `dt_show.py`; the DTBs inside `boot_stock.img` are the same
@@ -1339,7 +1344,33 @@ Port started from the on7xelte tree. New branch `j7velte` on
   visible, panel revived**.
 - v9 `49159131454`: live `CNTPCT_EL0` seconds counter + animated bar, then
   DECON/DSIM reads after 3 s. Flashed to BOOT (sha256 verified
-  `47684E4A...30445`), photo pending.
+  `47684E4A...30445`). Photo: header + `SEC 0` only.
+- v10 `49159728266`: 15 DSIM/DECON values drawn, then a white bar after a 2 s
+  `CNTPCT` wait. Photo: top ~520 rows black with only the title; the S-Boot
+  splash below still visible -> the fill landed, the dump rows did not.
+- v11 `49160825184`: title first, then 23 ordered register reads (compiler
+  barriers around each), then the fill and the rows. Photo: title and
+  `LINK 0X01138002` (bit 24 = PLL stable) only.
+- v12 `49161261531`: **no background fill at all**, 23 text rows, ~100 KB of
+  stores. Photo: every row visible only along its left edge (a few glyphs),
+  rest showing the splash.
+  - v9/v10/v11 showed 3.6 MB / 1.5 MB / 1.7 MB of fill before freezing: not a
+    constant byte budget, so not a simple "N bytes then dead".
+  - v12's "left edge of every row refreshed, rest stale" is the classic DECON
+    FIFO-underrun signature: our stores are uncached (MMU off => Device-nGnRnE
+    for data), i.e. one 4-byte AXI transaction per pixel, competing with the
+    display's own read stream.
+- v13 `49161592587`: decisive, low-traffic test. Five 16-row colour bands
+  (red/green/blue/yellow/magenta, ~46 KB each) painted at t = 0, 0.5, 1 and 2 s,
+  the last one after a DECON re-arm (`VIDCON0=3`, `UPDATE=1`, `VCLKCON0=0x101`).
+  Flashed (sha256 `1AEB6768...AFE6CF`). Photo pending.
+  - all five bands -> pipeline stays alive for seconds; the failures are traffic
+    bursts, and the report must be drawn in small spaced writes or through a
+    cached mapping with the MMU on.
+  - red only -> the pipeline really dies within 0.5 s with no writes at all, and
+    only a full DSIM+DECON reprogram can help.
+  - red..yellow but not magenta -> the DECON re-arm after 2 s is too late; the
+    re-arm must be the first thing executed.
 
 ### Unverified / next
 - `LOG_BASE 0x469ff000` inherited from on7xelte. j7velte bootargs mention
@@ -1348,9 +1379,12 @@ Port started from the on7xelte tree. New branch `j7velte` on
 - Whether DECON register *reads* are safe after the kick (v9 tests this).
 - Touch/keypad HID glue not written yet.
 - XNU CI: run `49154192797` (macos-15-intel) never got a runner in 48 min;
-  cancelled and re-dispatched as **`49159308070`** (`macos-15`, default inputs,
+  `49159308070` (`macos-15`) was **cancelled with `steps: []` after exactly
+  15 min** (20:23:57 -> 20:38:57), i.e. the job never got a runner either -
+  not a compile failure. Re-dispatched as `49161643243` (`macos-15`,
   `MACHINE_CONFIG=A5XELTE`, `DEVELOPMENT`). No XNU kernel artifact exists
   locally yet.
-- Next: fold the v8 kick into `display_console.c` so XNU's console starts live;
-  then XNU build -> `tools/mkpayload.py` -> HFS+ iOS root into `userdata`
-  (destructive, needs the user's explicit go-ahead at that step).
+- Next: read the v13 photo, then either draw the full report in slow spaced
+  chunks (pipeline alive) or program DSIM+DECON from the vendor sequences
+  (pipeline dead). Then XNU build -> `tools/mkpayload.py` -> HFS+ iOS root into
+  `userdata` (destructive, needs the user's explicit go-ahead at that step).

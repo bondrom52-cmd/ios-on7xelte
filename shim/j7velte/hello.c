@@ -1,10 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * j7velte bring-up display report. Reuses the on7xelte console, which keeps
- * S-Boot's scanout (ON7_KEEP_SBOOT_SCANOUT) and therefore only writes pixels.
+ * j7velte bring-up report, revision 3.
  *
- * Revision 2: rows are drawn with multi-second gaps and the final bar comes
- * last, so the photo tells us whether the panel keeps refreshing after S-Boot
- * hands over (progress appears row by row) or latches a single frame.
+ * Separates two explanations for the v2 freeze:
+ *   (a) the panel stops refreshing after S-Boot hands over, or
+ *   (b) v2 hung reading CNTPCT_EL0 at EL1 (traps when EL2 leaves
+ *       CNTHCTL_EL2.EL1PCTEN clear).
+ *
+ * v3 uses only a plain CPU delay loop, paints a full-screen colour per stage
+ * and reads the generic timer last, so whatever stays on the panel names the
+ * stage that was reached.
  */
 #include <stdint.h>
 #include "display_console.h"
@@ -45,19 +49,21 @@ static void line_s(unsigned row, const char *label, const char *text)
     a5_display_text(row, b);
 }
 
-/* Wall-clock wait on the generic counter: no interrupts, no timer setup. */
-static void spin_ms(uint64_t ms)
+#define FB_W 720U
+#define FB_H 1280U
+
+static void fill(uint32_t colour)
 {
-    uint64_t freq, start, ticks;
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
-    if (!freq) return;
-    ticks = freq * ms / 1000U;
-    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(start));
-    for (;;) {
-        uint64_t now;
-        __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
-        if (now - start >= ticks) break;
-    }
+    volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)0x67000000UL;
+    for (unsigned i = 0; i < FB_W * FB_H; ++i)
+        fb[i] = colour;
+}
+
+static void delay_loops(unsigned loops)
+{
+    volatile unsigned i;
+    for (i = 0; i < loops; ++i)
+        __asm__ volatile("nop");
 }
 
 void a5_hello(volatile uint64_t *status)
@@ -65,48 +71,39 @@ void a5_hello(volatile uint64_t *status)
     uint64_t adr = status[1], fdt = status[2], el = status[3];
     uint64_t sctlr = status[4], mpidr = status[5];
     int disp = a5_display_console_start(status);
-    uint64_t freq;
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
 
-    a5_display_text(0, "J7VELTE LOADER RUNNING");
+    /* Everything the script knows, in the first few frames. */
+    a5_display_text(0, "J7VELTE REPORT v3");
     line(1, "ADR ", adr);
     line(2, "FDT ", fdt);
-    a5_display_flush();
-    spin_ms(2000);
-
     line(3, "EL ", el >> 2);
-    a5_display_flush();
-    spin_ms(2000);
-
     line(4, "SCTLR ", sctlr);
-    a5_display_flush();
-    spin_ms(2000);
-
     line(5, "MPIDR ", mpidr);
-    a5_display_flush();
-    spin_ms(2000);
-
     line(6, "DISP ", (uint64_t)(unsigned)disp);
-    a5_display_flush();
-    spin_ms(2000);
+    if (sctlr & 1) line_s(7, "MMU ", "ON"); else line_s(7, "MMU ", "OFF");
 
-    line(7, "CNTFRQ ", freq);
+    /* Stage A: blue screen, wait ~2 s of pure CPU, then stage B. */
+    fill(0xff101040U);
+    line_s(8, "STAGE ", "A BLUE");
     a5_display_flush();
-    spin_ms(2000);
+    delay_loops(300000000U);
 
-    if (sctlr & 1)
-        line_s(8, "MMU ", "ON");
-    else
-        line_s(8, "MMU ", "OFF");
+    fill(0xff104010U);
+    line_s(8, "STAGE ", "B GREEN");
     a5_display_flush();
-    spin_ms(2500);
+    delay_loops(300000000U);
 
-    /* Solid bar at the bottom so "did the last write land" is answerable. */
+    fill(0xff601010U);
+    line_s(8, "STAGE ", "C RED");
+    a5_display_flush();
+
+    /* Only now touch the generic timer: a trap here leaves stage C on screen. */
     {
-        volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)0x67000000UL;
-        for (unsigned y = 1180; y < 1240; ++y)
-            for (unsigned x = 0; x < 720; ++x)
-                fb[y * 720 + x] = 0xff00ffffU;
+        uint64_t freq;
+        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+        line(9, "CNTFRQ ", freq);
+        a5_display_flush();
     }
+    line_s(10, "HALTED", "");
     a5_display_flush();
 }

@@ -39,8 +39,8 @@ def build():
     set_prop(buttons, 'home-button-type', mkadt.u32(0))
     set_prop(buttons, 'button-names', b''.join(mkadt.cstr(name) for name in
                                        ('volup', 'voldown', 'hold', 'home')))
-    set_prop(chosen, 'dram-base', mkadt.u64(0x80000000))
-    set_prop(chosen, 'dram-size', mkadt.u64(0x80000000))
+    set_prop(chosen, 'dram-base', mkadt.u64(0x90000000))
+    set_prop(chosen, 'dram-size', mkadt.u64(0x1e000000))
     set_prop(chosen, 'display-scale', mkadt.u32(2))
     set_prop(chosen, 'firmware-version', mkadt.cstr('j7velte-entry'))
     set_prop(chosen, 'system-firmware-version', mkadt.cstr('j7velte-entry'))
@@ -102,7 +102,7 @@ def build():
     ]))
     root.children = [n for n in root.children if n.prop('name') not in
                      (mkadt.cstr('sweet-fbcon'), mkadt.cstr('sweet-ufs'))]
-    root.children.append(mkadt.node('j7velte-fbcon', [
+    root.children.append(mkadt.node('a5xelte-fbcon', [
         ('reg', mkadt.u64(0x67000000, 720 * 1280 * 4)),
         ('width', mkadt.u32(720)),
         ('height', mkadt.u32(1280)),

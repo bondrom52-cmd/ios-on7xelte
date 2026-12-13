@@ -1363,14 +1363,80 @@ Port started from the on7xelte tree. New branch `j7velte` on
 - v13 `49161592587`: decisive, low-traffic test. Five 16-row colour bands
   (red/green/blue/yellow/magenta, ~46 KB each) painted at t = 0, 0.5, 1 and 2 s,
   the last one after a DECON re-arm (`VIDCON0=3`, `UPDATE=1`, `VCLKCON0=0x101`).
-  Flashed (sha256 `1AEB6768...AFE6CF`). Photo pending.
-  - all five bands -> pipeline stays alive for seconds; the failures are traffic
-    bursts, and the report must be drawn in small spaced writes or through a
-    cached mapping with the MMU on.
-  - red only -> the pipeline really dies within 0.5 s with no writes at all, and
-    only a full DSIM+DECON reprogram can help.
-  - red..yellow but not magenta -> the DECON re-arm after 2 s is too late; the
-    re-arm must be the first thing executed.
+  Flashed (sha256 `1AEB6768...AFE6CF`). **Photo: all five bands present, splash
+  intact below them.** The panel keeps scanning for at least 2.5 s and the
+  DECON re-arm works; the "display dies after a few milliseconds" reports were
+  caused by the fills themselves (uncached 4-byte stores, MMU off, ~1.5-3.6 MB
+  bursts starving DECON's read stream). Same bytes in 46 KB bursts are safe.
+- v14 `49161933743`: legible-console test, ten 500 ms heartbeats plus a moving
+  bar. Photo: six rows drawn, including the `TEN TICKS OK 5S` pattern -> the
+  five-second loop completed, so the panel is alive for seconds, not
+  milliseconds. The white-on-white bars were invisible (white on the white
+  splash); no information lost. Text still unreadable at scale 3, and the black
+  cell background never appeared.
+- v15 `49162412779`: scale-4 coloured glyphs, glyph pixels only (no cell
+  background), plus the six hand-off registers and three 64x64 polarity
+  squares. Photo: **text fully legible** (`J7VELTE V15`,
+  `0123456789 ABCDEF`, `READABLE TEXT` green) and
+  **`CLKCTRL 0X00131F04`** - bit 20 `TX_REQUEST_HSCLK` set, bits 16/17
+  escape/byte clocks set, i.e. the DSI link is still streaming as v13 implied.
+  The report hangs right after the first dump row (rows 5+ never drawn in v14
+  or v15), which is a bug in the throwaway report, not in the console or the
+  panel. Report iterations stop here; the console is good enough.
+
+### XNU side (2026-12-13)
+- Runner: `macos-15` is as flaky as `macos-15-intel` was. Run `49159308070`
+  was cancelled with `steps: []` after exactly 15 min (never got a runner).
+  The re-dispatch `49161643243` **got a runner and built the kernel**:
+  `kernel.development.a5xelte`, 17,351,384 bytes, `LC_SEGMENT_64` Mach-O,
+  `__TEXT` at `0xfffffff007004000`, entry `0xfffffff007434488`.
+  Artifact `xnu-kernel`; local copy in `artifacts\xnu-49161643243`.
+- The board target is `A5XELTE`, which is the Exynos **7870** platform
+  (a5xelte = SM-A510F, on7xelte = SM-J710F, both 7870). So most of the ~200
+  platform patches already apply to j7velte; they were written for on7xelte.
+- What differs is the panel: on7xelte is 1080x1920 with a 4320-byte stride,
+  j7velte is 720x1280 with 2880. Retargeted in `xnu/patches` by
+  `..\retarget_patches.py` (commit `13fb3b7`):
+  - `0089`/`0091`/`0092`: assembly stage text and early text stride `#4320`
+    -> `#2880`.
+  - `0090`: `A5_STRIDE 1080u` -> `720u`, `A5_COLS` 1080 -> 720, row modulo
+    1920 -> 1280.
+  - `0109`: IOSurface `fWidth/fHeight/fRowBytes` 1080/1920/4320 ->
+    720/1280/2880.
+  - `0118`: `fLogicalW/fLogicalH` 1080/1920 -> 720/1280.
+  - `0154`: panel brightness `RESOL` check 1080x1920 -> 720x1280.
+  This is only valid because the branch builds for j7velte alone.
+- `tools/mkadt_j7velte.py` (new): ADT for this board - Exynos7870
+  compatible, GICv2 (`arm,cortex-a15-gic`, no GICv3), 8x A53 at 26 MHz
+  timebase, `dram-base 0x90000000` / `dram-size 0x1e000000` (exactly the
+  loader's window, so `mkpayload.py` and `xnu_boot.c` agree), fbcon node
+  `j7velte-fbcon` at `0x67000000` 720x1280 stride 2880, `display-scale 2`,
+  eMMC at `0x13540000`, wlan node. It warns that `research/ipsw-x/d22ap.adt`
+  is missing, so the ADT has no `/product` node yet.
+- First payload: `tools/mkpayload.py kernel.development.a5xelte j7velte.adt`
+  -> 16,739,472 bytes, `virt_base 0xfffffff006000000`, 9 segments. Embedded
+  into the EL1 loader Image at `EMBED_OFFSET 0x10000` and repacked into BOOT
+  as v16 (the loader Image is 7 KB, so the payload sits at file offset
+  0x10000 and `kernel_size` grows to cover it, well under the 20,140,032
+  byte limit before the DTB blob).
+- The kernel in v16 was built *before* the geometry retarget, so its text uses
+  stride 4320 on a 2880 panel. It is a loader/plumbing test, not the display
+  test; the rebuild `49163482724` carries the 720x1280 values.
+
+### Milestone: XNU reaches stage 7 on j7velte (2026-12-13)
+- v16 (`462966A1...AF2E8`) = EL1 loader Image with the 16.7 MB payload embedded
+  at 0x10000, repacked into BOOT (kernel_size 16,805,008; ramdisk moved to
+  0x1007800; DTB blob untouched at 0x1335800).
+- **Photo: loader console rows, then the kernel's own text
+  `A5 XNU STAGE 3: PE_init`, `STAGE 4: cpu_boot`, `STAGE 5`, `STAGE 6:
+  cpu_ini...`, `STAGE 7: enterin...`.** So the payload copy, the entry jump,
+  arm_init and the MMU handover all work on this board. The text is doubled and
+  shifted because this kernel was built with the 1080-wide stride.
+- Silence after stage 7 is expected on two counts: `sweet_early_mark(stage 7)`
+  sets `a5_active = 0` (TTBR0 is about to change), and the post-VM console in
+  patch `0090` looks up the ADT node **`a5xelte-fbcon`**, which the first ADT
+  called `j7velte-fbcon`. Renamed back in `tools/mkadt_j7velte.py`; the kernel
+  name is what the patch expects, so no kernel change was needed.
 
 ### Unverified / next
 - `LOG_BASE 0x469ff000` inherited from on7xelte. j7velte bootargs mention

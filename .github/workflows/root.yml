@@ -15,17 +15,24 @@ on:
       tweaks:
         description: "Bring-up tweaks passed as TWEAKS to mkiosroot-staged.sh (sweet or empty)"
         default: ""
+      runner:
+        # Both labels resolve to arm64 hosts with a large disk; they have
+        # separate capacity pools, so dispatching on both doubles the chance
+        # that one lands without a 15-minute "not acquired by Runner" cancel.
+        description: "macOS runner label (macos-15 or macos-14)"
+        default: "macos-15"
 
 # The root image is several GiB: the download of the APFS components plus the
-# output has to fit on the runner disk, so this job runs alone.
+# output has to fit on the runner disk. One build per runner pool, so a
+# macos-14 build is not blocked behind a queued macos-15 build.
 concurrency:
-  group: ios-root
+  group: ios-root-${{ inputs.runner }}
   cancel-in-progress: false
 
 jobs:
   root:
-    # macos-15 currently maps to the arm64 runner: 320 GiB disk, ~46 GiB free.
-    runs-on: macos-15
+    # macos-15/14 currently map to arm64 runners: 320 GiB disk, ~46 GiB free.
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4

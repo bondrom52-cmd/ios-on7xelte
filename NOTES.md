@@ -1785,3 +1785,20 @@ truncated.
 Offline root inspection: 7-Zip (NanaZip) reads the HFSX image directly
 (`7z x ios-root.raw -oprobe iOSRoot/usr/libexec/launchd_cache_loader`), which is
 how `launchd_unsecure_cache=` and the `Unable to find AMFI` strings were found.
+
+### The console is a COM port, not a libusb device (2026-12-14)
+
+`bsd/dev/a5xelte_usb.c` presents a real CDC-ACM device (device class 2, comm
+interface 0 + data interface 1, VID 0x1209 PID 0x0002), which is why the kernel
+prints `COM port on the PC`. Windows 10/11 bind `usbser.sys` to it with no INF,
+so it shows up as a new `COMx`, **not** as a pyusb device: `on7xelte-usb-log.py`
+waits for VID 1209:0002 through libusb, and an unbound libusb device is invisible
+on Windows, which is why every capture so far stayed 0 bytes and the panel photo
+was the only log.
+
+`watch_com.ps1` (this machine, `work\j7velte`) watches for a new COM port,
+opens it 115200 8N1 with DTR+RTS and streams it to `logs/com-<stamp>.log`; the
+bulk-IN path replays the console ring from the start of the boot, so a late
+reader still gets the whole boot. `flash_boot.ps1` now starts it next to the
+libusb capture. Boot arg stays `a5usb=3` so the `USB>` commands (help, info,
+replay, ps, top, rd, reboot, recovery) are accepted on that port too.

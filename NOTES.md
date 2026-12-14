@@ -1654,3 +1654,26 @@ mirror image of that for the backup (~14 MiB/s, ~26 min).
   needed for this boot. `emmc_log_start()` (the on-disk SYSTEM log) still
   requires `emmcroot=USERDATA` and a `SYSTEM` GPT area, and this board has
   neither, so the USB/panel console is the only log.
+
+### Root image built: run 49299014525 on macos-26 (2026-12-14)
+
+- `root.yml` now takes `runner`; dispatching on **macos-26** got a runner in
+  minutes (job 13:42:18 -> 14:01:12) while `macos-15` was cancelled with
+  "not acquired by Runner" three times in a row (13:10, 13:26, 13:43) and only
+  started at 13:59. The arm64 capacity pools really are separate; `probe.yml`
+  on both labels failed for capacity, not for a workflow problem.
+- Inputs used: `size=20G trim=on7xelte tweaks=sweet`. Artifact `ios-root`:
+  `ios-root.img.gz` 6,021,264,425 bytes, split 2,147,483,648 + 2,147,483,648 +
+  1,726,297,129, plus `SHA256SUMS` (431 bytes).
+- Runner-side verification (step "Verify ownership and content") passed:
+  `/Applications` `0:80`, `/System` and `/Library` `0:0`, dyld cache files
+  `0:80` with link count 2, `Cryptexes/OS` 3.1G, `Cryptexes/App` 6.6M, top
+  level `Applications bin Developer Library private sbin System usr`.
+  The 20 GiB HFSX volume holds ~11 GiB (matches the A10 note), so the image
+  cannot be shrunk to fit the small-disk Intel runners.
+- J7WIN backup finished first: `backup/j7win.raw`, 22,523,395,072 bytes,
+  sha256 `b099a6d7d2833575e513ec246f6dacd4aa7acf4b93b37ed0e8fe05f112bd1631`,
+  NTFS signature intact (the volume is an old Windows-on-J7 experiment; the
+  stale `sources/boot.wim` trees under `%TEMP%\j7probe*` are from it). The
+  block device exposes 512 bytes more than the GPT area declares, so the last
+  chunk is truncated to the partition size.

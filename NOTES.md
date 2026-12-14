@@ -1557,3 +1557,32 @@ Port started from the on7xelte tree. New branch `j7velte` on
   stream on the way through, `--dry-run` checks the HFSX signature and the
   20 GiB length first. PC has 75.9 GiB free for the ~6 GiB of parts.
 - Writing over p25 stays the one step that needs an explicit go-ahead.
+
+### The 21 GiB area is J7WIN, not USERDATA (recovery shell, 2026-12-14)
+
+- The phone was already sitting in OrangeFox, so the GPT came out directly:
+  `dd if=/dev/block/mmcblk0 bs=512 count=34` -> parse in Python. The table is
+  a normal GPT (header at LBA 1, "ANDROID" signature, 128 entries).
+- Areas: BOTA0/1, EFS, CPEFS, m9kefs1-3, CARRIER, PARAM, BOOT (32 MiB),
+  RECOVERY (38 MiB), OTA, RADIO (88 MiB), TOMBSTONES, PERSISTENT, STEADY,
+  RESERVED2, then **USERDATA 2,048 MiB (p24)** and **J7WIN 21,480 MiB (p25)**.
+  There is no SYSTEM area at all, so the `0110` eMMC console log (which lives
+  on SYSTEM) cannot start here; the RAM ring behind the USB console still does.
+- `/dev/block/by-name/` in recovery has these names (no `userdata` link, which
+  is why the earlier probe failed): `BOOT -> mmcblk0p10`,
+  `USERDATA -> mmcblk0p24`, `J7WIN -> mmcblk0p25`, ...
+- Consequence: the iOS root image goes on **p25 / J7WIN** (20 GiB image, ~1 GiB
+  spare). The kernel's root arguments become
+  `rd=emmcroot0 emmcroot=J7WIN emmcwrite=1 rootrw=1`.
+- `0124` already enables the `rootrw=1` read-write root for
+  `ARM64_BOARD_CONFIG_A5XELTE`, and `0108`/`0148` provide the write path, but
+  both only allowed `emmcroot=USERDATA`; patch `0200` (rewritten) drops that
+  whitelist and lets `emmcwrite=1` make the named area writable, plus the
+  case-insensitive lookup and the >= 512 MiB GPT name printout.
+- Local verification is now complete for the whole series: `xnu-src` is a
+  checkout of `xnu-8796.141.3`, `bsd/sweet_hfs` is staged from hfs-627.100.6
+  (`31d5ec2...`, the same commit `0026-stage-hfs.sh` fetches), and all 199
+  patches apply cleanly (`check_full_series.ps1`, 140 files touched). Note that
+  dxb silently **skips** a patch whose `git apply --check` fails, so a broken
+  series would have produced a quietly degraded kernel - check locally from now
+  on before pushing.

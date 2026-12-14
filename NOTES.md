@@ -1677,3 +1677,50 @@ mirror image of that for the backup (~14 MiB/s, ~26 min).
   stale `sources/boot.wim` trees under `%TEMP%\j7probe*` are from it). The
   block device exposes 512 bytes more than the GPT area declares, so the last
   chunk is truncated to the partition size.
+
+### v24: the iOS root mounts from J7WIN and launchd runs (2026-12-14)
+
+First boot with a real iOS userland on the phone. Panel console (photographed):
+
+```
+BSD root: emmcroot0, major 1, minor 0
+A5XELTE eMMC: DMA reads off (emmcdma=0)
+A5XELTE eMMC: multi-block reads on
+hfs: IOSRoot: hfs_recording_init: creating the hotfile btree
+hfs: created HFBT on IOSRoot
+A5XELTE eMMC: multi-block writes on, read-back check on
+hfs: hfc_btree_open: BTOpenPath error -32730; filesize 4096
+hfs: mounted IOSRoot on device b(1, 0)
+A5XELTE: root volume is not authenticated (error 25); continuing unsealed
+Serial keyboard started
+vm_free_delayed_pages: initialized 0 free pages
+VM Swap Subsystem is ON
+No POST boot-arg set.
+load_init_program: attempting to load /usr/appleinternal/sbin/launchd.development
+load_init_program: attempting to load /sbin/launchd
+exit init pid 1: lived 5 ms, cpu 0 ms, status 0x0
+panic(cpu 0 caller 0xfffffff007b0f22c): unexpected SIGKILL of launchd
+  (CS_KILLED) with reason -- namespace 9 code 0xe description none
+  handshake structure not initialized
+```
+
+- What this proves: `rd=emmcroot0` + `emmcroot=J7WIN` + `emmcwrite=1` (patch
+  `0200`) select p25, the 20 GiB HFSX image is found and mounted as `IOSRoot`,
+  the root is writable enough for `hfs_recording_init` to create the hotfile
+  btree, and the real Apple `launchd` is exec'd from `/sbin/launchd`.
+- Why it stopped: code signing enforcement was still on, so AMFI killed
+  launchd. The AMFI boot-arg bypass is compiled in for
+  `DEVELOPMENT || DEBUG` (`bsd/kern/kern_codesigning.c`,
+  `code_signing_configuration()`), so this is a boot-arg change, not a kernel
+  rebuild: v25 adds `amfi_get_out_of_my_way=1 cs_enforcement_disable=1`.
+- `hfc_btree_open: BTOpenPath error -32730` is non-fatal here (the hotfile btree
+  is created right after); `0 free pages` in `vm_free_delayed_pages` is the
+  2 GiB RAM showing through, expected on this board.
+- The 20 GiB root write itself: 16 x 1280 MiB chunks, `adb push` 22 MB/s ->
+  `dd seek=` 73 MB/s -> read-back 47s per chunk; 23.3 min to write, 11.5 min to
+  verify, 0 mismatched chunks (`write_root_chunks.py`). BOOT flashed and read
+  back sha256-identical (`stage_v24.ps1`, image `70B5F2B3...B56D`).
+- `stage_v24.ps1` aborted at the `adb pull` of the BOOT read-back: PS 5.1
+  raises `NativeCommandError` on stderr output even though the pull succeeded
+  and `$ErrorActionPreference` was `Stop`. `flash_boot.ps1` now wraps every
+  adb call in `cmd /c` and compares the hash explicitly.

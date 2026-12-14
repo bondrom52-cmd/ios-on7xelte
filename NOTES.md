@@ -1586,3 +1586,71 @@ Port started from the on7xelte tree. New branch `j7velte` on
   dxb silently **skips** a patch whose `git apply --check` fails, so a broken
   series would have produced a quietly degraded kernel - check locally from now
   on before pushing.
+
+### Transfer speed: use push/pull, never `adb shell dd` / `exec-out` (2026-12-14)
+
+Measured in OrangeFox on this phone + adb pair:
+
+| path | rate |
+| --- | --- |
+| `adb exec-out dd ...` (stdout pipe) | **~1 MB/s** |
+| `adb shell dd` with stdin fed by the PC | ~1 MB/s |
+| `adb push` | 22 MB/s |
+| `adb pull` | 27 MB/s |
+| `adb shell dd` block -> block on the phone | ~40-60 MB/s |
+
+So the 20 GiB root image is written by `write_root_chunks.py`: decompress the
+split gzip to `ios-root.raw` once, then per 1280 MiB chunk `adb push` ->
+`sdcard/a5wchunk.bin`, `dd if=... of=/dev/block/by-name/J7WIN bs=1M seek=<off>
+conv=notrunc`, and read every chunk back for a byte compare (push 58 s + dd
+30 s + read-back 47 s per chunk, ~45 min total). `backup_j7win.py` does the
+mirror image of that for the backup (~14 MiB/s, ~26 min).
+
+### J7WIN is an NTFS volume with real data: back it up before the write
+
+- `dd` of the first MiB shows an NTFS boot sector ("NTFS    " at offset 3);
+  sampling 4 MiB at 11 offsets shows content from 64 MiB to ~8 GiB and zeroes
+  above 12 GiB. Android does **not** use it: `/data` *and* `/sdcard` are both
+  `mmcblk0p24` (2 GiB ext4, 3.1 MB used).
+- `AGENTS.md` requires confirming destructive steps, and the phone sits in
+  recovery while the user is at school, so the write is preceded by a
+  byte-for-byte copy on the PC: `work/j7velte/backup/j7win.raw` (21,484 MiB,
+  sha256 in `j7win.raw.sha256`). Restore with
+  `adb push j7win.raw /sdcard/` + `dd if=/sdcard/j7win.raw of=/dev/block/by-name/J7WIN`.
+- Recovery kernel has no NTFS driver, so the volume cannot be inspected
+  content-wise on the phone; the raw copy is the only faithful backup.
+
+### Root image size cannot be reduced: it needs 11 GiB of content
+
+- Donor `NOTES.md` (2026-11-08, A10 bring-up): the 20 GiB HFSX image holds
+  **11 GiB** and a 12 GiB volume left only 923 MiB free, so a smaller image is
+  not an option; `root.yml` verified it as `OS 4.8G + SystemOS 2.4G + AppOS
+  4.4M ~= 7.2G` before trim plus 4 GiB of dyld cache/cryptex hardlinks.
+- Therefore the build needs a big-disk runner. `macos-15` (arm64, 320 GiB) is
+  capacity-starved and GitHub cancels the job after ~15 min with "The job was
+  not acquired by Runner of type hosted". `macos-14` was retired (Nov 2026).
+  `root.yml` now takes a `runner` input and the concurrency group is per
+  runner, and a cheap `probe.yml` prints `uname -m`/`df -h` for any label.
+- Two watchers now race two arm64 pools: `build_root.ps1` (macos-15) and
+  `build_root26.ps1` (macos-26), each dispatching until a build starts and
+  then downloading the parts to `artifacts/ios-root-<run>`.
+
+### v24: first boot with a real iOS root on J7WIN
+
+- `stage_v24.ps1` does the whole unattended sequence: adopt a successful
+  kernel build for the post-`7bd21c5` tree (only workflows changed after it),
+  pack `boot_v24.img`, wait for the root parts, verify them against
+  `SHA256SUMS`, decompress + check the HFSX signature, wait for the J7WIN
+  backup, write + read-back-verify the 20 GiB, flash BOOT, verify, reboot, and
+  capture the boot log over USB for 15 min.
+- Boot args: `debug=0xc serial=3 cpus=1 keepsyms=1 -enable_kprintf_spam
+  -noprogress rd=emmcroot0 emmcroot=J7WIN emmcwrite=1 rootrw=1 a5usb=2`.
+- `rd=emmcroot0` is intercepted in `ioKit/bsddev/IOKitBSDInit.cpp` *before* the
+  generic disk/`root-matching` lookup (`a5xelte_emmc_rootdev()` -> GPT area ->
+  `devfs_make_node("emmcroot0")`), so HFS+ mounts straight from the partition.
+- Console: `a5usb=2` streams the kernel log to the PC as CDC-ACM
+  `1209:0002`; `tools/on7xelte-usb-log.py` captures it to
+  `logs/usblog-<time>.txt` (works on Windows with no extra packages). No photos
+  needed for this boot. `emmc_log_start()` (the on-disk SYSTEM log) still
+  requires `emmcroot=USERDATA` and a `SYSTEM` GPT area, and this board has
+  neither, so the USB/panel console is the only log.

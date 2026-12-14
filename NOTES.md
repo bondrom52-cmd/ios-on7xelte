@@ -1724,3 +1724,64 @@ panic(cpu 0 caller 0xfffffff007b0f22c): unexpected SIGKILL of launchd
   raises `NativeCommandError` on stderr output even though the pull succeeded
   and `$ErrorActionPreference` was `Stop`. `flash_boot.ps1` now wraps every
   adb call in `cmd /c` and compares the hash explicitly.
+
+### v25-v27: boot args carry the boot past AMFI and the cache loader (2026-12-14)
+
+Each step was a boot-arg change only - no kernel rebuild - because all three
+knobs are compiled in for `DEVELOPMENT || DEBUG` kernels.
+
+| boot | change | result |
+| --- | --- | --- |
+| v24 | `rd=emmcroot0 emmcroot=J7WIN emmcwrite=1 rootrw=1` | root mounts, `/sbin/launchd` exec'd, panic `unexpected SIGKILL of launchd (CS_KILLED) ... handshake structure not initialized` (namespace 9 code 0xe = `EXEC_EXIT_REASON_WRONG_PLATFORM`) |
+| v25 | `amfi_get_out_of_my_way=1 cs_enforcement_disable=1` | launchd runs boot tasks (`sysstatuscheck`, `prng_seedctl`), then `launchd_cache_loader` prints `Unable to find AMFI` and panics |
+| v26 | `unentitled_ios_sim_launch=1` | launchd survives the platform check and executes the first boot tasks |
+| v27 | `launchd_unsecure_cache=1` | cache loader takes its unsecure path; the Apple logo appears, then panic in the kernel |
+
+v27 panic (photo, 2026-12-14):
+
+```
+panic(cpu 0 caller 0xfffffff007ab4120): turnstile.c:1003 Assertion failed:
+    thread_turnstile != TURNSTILE_NULL
+```
+
+### Why a thread has no turnstile, and patch 0201
+
+`turnstile_prepare_common()` takes `thread->turnstile` when the caller passes
+`TURNSTILE_NULL`, but a thread that handed its turnstile to a primitive through
+`turnstile_complete(..., &ts, ...)` no longer has one: `turnstile_complete_common()`
+only re-attaches it when `out_turnstile == NULL` (turnstile.c:1183-1188).
+`workq_deallocate_queue_invoke()` (pthread_workqueue.c:1998) is such a caller, and
+it even `turnstile_deallocate()`s the turnstile afterwards. On a single-CPU,
+2 GiB bring-up the next contended mutex on that daemon thread panics; on real
+hardware the same thread never contends there, so stock XNU never trips it.
+
+`0201-a5xelte-turnstile-null-recovery.patch` (commit 577fe27, run 49374147011):
+
+- `turnstile_prepare_common()`: A5XELTE only, allocate a fresh turnstile when
+  `thread->turnstile == NULL` (logged 20 times max) instead of asserting.
+- `turnstile_prepare_compact_id()`: A5XELTE only, take a new compact id when
+  `thread->ctsid == 0` so the ulock/compact-id wait path can run again.
+- `Assert()` honors the `assertions` tunable on A5XELTE too
+  (`CONFIG_NONFATAL_ASSERTS || ARM64_BOARD_CONFIG_A5XELTE`), and the declaration
+  loses `__abortlike` on that board, so boot arg `assertions=0` turns every
+  `assert()` into a `non-fatal Assertion` log line instead of a panic.
+  Default is unchanged (still fatal) - `assertions=0` has to be passed.
+
+Full kernel series still applies cleanly to `xnu-8796.141.3` with 0200/0201 on
+top; `git apply --check` on the pristine tree passes for both.
+
+### v28 boot args
+
+```
+debug=0xc serial=3 cpus=1 keepsyms=1 -enable_kprintf_spam -noprogress
+rd=emmcroot0 emmcroot=J7WIN emmcwrite=1 rootrw=1 a5usb=2
+amfi_get_out_of_my_way=1 cs_enforcement_disable=1
+unentitled_ios_sim_launch=1 launchd_unsecure_cache=1 assertions=0
+```
+
+Arm64 `BOOT_LINE_LENGTH` is 608 bytes, the string above is 241, so nothing is
+truncated.
+
+Offline root inspection: 7-Zip (NanaZip) reads the HFSX image directly
+(`7z x ios-root.raw -oprobe iOSRoot/usr/libexec/launchd_cache_loader`), which is
+how `launchd_unsecure_cache=` and the `Unable to find AMFI` strings were found.

@@ -1508,3 +1508,52 @@ Port started from the on7xelte tree. New branch `j7velte` on
   chunks (pipeline alive) or program DSIM+DECON from the vendor sequences
   (pipeline dead). Then XNU build -> `tools/mkpayload.py` -> HFS+ iOS root into
   `userdata` (destructive, needs the user's explicit go-ahead at that step).
+
+## 2026-12-14 - v21 kernel past the BSD network stack; iOS root build retry
+
+### v21 (platform-name fix + real D22AP product node)
+- Kernel build `49170384432` (commit `1718fdd`, `macos-15`) succeeded;
+  `kernel.development.a5xelte` 17,351,384 bytes. The two earlier runs died on
+  GitHub network/capacity, not on the patches: `49165498262` failed in `Build`
+  after a `curl: (56) Recv failure` during Deps, `49165459453` was cancelled
+  with no runner.
+- `mkadt_j7velte.py` broke because `research/ipsw-x/d22ap.adt` was a 0-byte
+  file: `adt.py unwrap` shells out to the `lzfse` CLI, which Windows does not
+  have. `unwrap_d22.py` (repo root of the work dir) does the IM4P walk and
+  LZFSE decompress in-process via the `lzfse` wheel: 186,084-byte ADT, 18 root
+  children, `product` present. The ADT is now built from the real iPhone X
+  tree, so `hw.model`/`hw.target`/`/product` are D22AP rather than seeded.
+- `boot_v21.img` sha256 `DF8B49FF05396658753BF4C76F2537045C99F7BD5184ECBD1A42FC818AF212C1`,
+  written to BOOT, read back and verified, rebooted.
+- **New console milestone (user's last line):**
+  `All Kernel threads created for interface gif0 have been scheduled at least o...`
+  That is the BSD `ifnet` code: platform expert, CPU, fbcon, eMMC probe, kernel
+  kexts and the network stack all came up, and the boot is now heading for the
+  root-device lookup. No new panic reported.
+- The old `samsung,j7velte` platform panic is gone, so the `0086`/`0109`
+  retarget and the `a5xelte-emmc` ADT rename are both confirmed good.
+
+### Storage facts (OrangeFox shell, v21 flash)
+- eMMC `BJTD4R`, 29.1 GiB; `/proc/partitions`: `mmcblk0p25` = 21,995,503 KiB
+  (~20.98 GiB) is the usable data partition; `mmcblk0p24` (2 GiB) is what
+  recovery mounts as `/data`; `p24`/`p25` are the only big ones.
+- **No `/dev/block/by-name/userdata`** in this recovery (`blockdev` failed).
+  Need `/dev/block/platform/*/by-name/` or the numeric node before writing the
+  root image; probe it the next time recovery is up.
+- A 20 GiB root image leaves ~1 GiB spare on p25; the on7xelte 12 GiB attempt
+  was too tight (only 923 MiB free after the copy), so keep `size=20G`.
+
+### iOS root image
+- Dispatch `49285659151` (`size=20G trim=on7xelte tweaks=sweet`) was
+  **cancelled by GitHub capacity, not by the user**: `root` job completed
+  `cancelled` with `steps: []` after 15m1s, annotation "The job was not
+  acquired by Runner of type hosted". `macos-15` is the arm64 image and needs
+  its 320 GiB disk, so an Intel fallback is not an option.
+- `build_root.ps1` now dispatches and retries up to 12 attempts (45 s apart)
+  until one actually gets a runner, then downloads the `ios-root` artifact.
+  Attempt 1 = run `49290801760`.
+- `write_root.py` streams the transfer with no phone-side staging: concat the
+  `.part` files, gunzip, pipe into `adb shell dd of=<node> bs=1M`, sha256 the
+  stream on the way through, `--dry-run` checks the HFSX signature and the
+  20 GiB length first. PC has 75.9 GiB free for the ~6 GiB of parts.
+- Writing over p25 stays the one step that needs an explicit go-ahead.

@@ -2021,3 +2021,131 @@ the panel is not a usable log, so:
 Boot args from here: the v34 set + `a5fb_noconsole=1` (keep the panel clean,
 the ring keeps the log) + `a5log=1` + `on7input=1 on7touch=1`
 (+ `on7mali=2 on7malistep=8 on7put=1 on7gl=1 on7tail=1` for the GPU).
+### 2026-12-15 (late): touch is a Melfas MMS-438, and its 3.3 V is off
+
+Recovery can still talk to the hardware, so the digitizer was identified from
+the phone itself instead of guessed (`adb shell cat /proc/bus/input/devices`,
+`getevent -p /dev/input/event2`, `dmesg`):
+
+    mms_ts 5-0048: mms_parse_devicetree: fw_name tsp_melfas/mms438_j7ve.fw
+                   max_x:720 max_y:1280 int:158 irq:9 sda:156 scl:157
+    mms_ts 5-0048: mms_init_config - product_name[J7_IRIS]
+                   max_x[720] max_y[1280] node_x[14] node_y[24]
+    input: sec_touchscreen at /devices/13840000.i2c/i2c-5/5-0048/input/input2
+
+So: Melfas MMS-438, **0x48** on i2c_3 `0x13840000`, 720x1280, ten slots,
+MIP4 registers (16 bit: write {R0,R1}, repeated START, read).  Not the
+Synaptics TD4300 at 0x70 that `bsd/dev/on7xelte_input.c` still drove, and not
+the A5-2016 ZT7538 either (`a5xelte_touch.c` stays poison, I2C2
+`0x13850000` is this phone's tc300k touchkey bus).
+
+Second half, from the device tree
+(`arch/arm64/boot/dts/exynos7870-j7velte_common.dtsi`, lineage-15.1): the
+touch node says `melfas,vdd_en = "tsp_dvdd"` and `tsp_dvdd` is S2MPU05
+**LDO34** (L34CTRL 0x50, 1.8 V + 25 mV steps, enable = bits 7:6, so 3.3 V is
+0x3c and on is 0xfc).  LDO33 has `regulator-boot-on`, LDO34 does **not**: the
+bootloader leaves the panel unpowered and Android's `mms_ts` switches it on
+in `mms_power_control` (the probe log shows 8.6458 -> 8.7024, 66 ms).  That is
+why every XNU build to date read "touch silent": the chip had no power.
+
+- `0213-a5xelte-mms438-touch.patch` (`on7xelte_input.c` +`a5xelte_dvfs.c`):
+  `s3c_read_n()` takes a register phase of any length (so MIP4 can send
+  {R0,R1}), `mip_read()`/`mip_write1()`, probe via INFO 0x01/0x00 (product
+  name), 0x01/0x10 (resolution + nodes) and CTRL 0x06/0x00 (ready status),
+  then a polled event loop: ready status, EVENT 0x02/0x10 packet info (size =
+  b & 0x7f, category = b >> 7), 0x02/0x11 packet data, 8-byte records
+  `[0] press 0x80 | screen 0x40 | id-1`, x = `[2] | (([1] & 0xf) << 8)`,
+  y = `[3] | ((([1] >> 4) & 0xf) << 8)`, 720x1280 -> `x*3/2`, `y*15/8` for
+  SweetHID's 1080x2400.  ATTN is only logged now: polling removes every
+  dependence on the pin/GIC setup.
+- `a5xelte_tsp_power()` in `a5xelte_dvfs.c` reads L34CTRL, raises the vsel to
+  0x3c if it is below that, sets 0xc0, reads back and waits 30 ms.  It is
+  idempotent and only prints when it changes something, so the 2 s retry does
+  not spam the ring.  Boot-arg `on7tsp=0` skips the PMIC (A/B test).
+- Expected first boot: `USB> tsp: LDO34 0x3c -> 0xfc (on, 3300 mV)` then
+  `ON7 INPUT: touch "J7_IRIS" 720x1280 nodes 14x24 ready 0xa0`, then a
+  `slot 0 raw ...` line per new contact.
+
+Local only until the run in flight finishes: a push to `xnu/patches/**` starts
+a new xnu run, and any other push starts a mesa run.
+
+Proof from the phone itself (recovery, Android kernel still running): with
+`mms_ts` bound `/sys/class/regulator/regulator.26` is
+`name=tsp_dvdd state=enabled users=1 microvolts=3300000`; after
+`echo 5-0048 > /sys/bus/i2c/drivers/mms_ts/unbind` the same regulator reads
+`state=disabled users=0`.  Nothing else on the board keeps it on, so a cold
+boot into XNU (no mms_ts) really does leave the MMS-438 unpowered.
+(Rebinding panicked that kernel and the phone came back in recovery; harmless.)
+
+`/dev/i2c-0..9` exist in recovery but there is no i2cget/i2ctransfer/python,
+so the MIP4 registers could not be exercised from userspace.
+
+### 2026-12-15 (night): MIP4 verified on the chip, LDO34 verified in the vendor driver
+
+Wrote two freestanding aarch64 test programs (`work/j7velte/mmstest/mmstest.c`,
+`mmspoll.c`; clang from `%LOCALAPPDATA%\Temp\opencode\J7Windows-tools\llvm-mingw`,
+`--target=aarch64-linux-gnu -nostdlib -static`, run in recovery) that talk to
+`/dev/i2c-5` with `I2C_RDWR` exactly like MIP4 does (write {R0,R1}, repeated
+START, read).  The chip answers, so the protocol in 0213 is right:
+
+    INFO name       : 4a 37 5f 49 52 49 53        "J7_IRIS"
+    INFO res/nodes  : d0 02 00 05 0e 18 00        720 x 1280, 14 x 24 nodes
+    INFO versions   : ee ee 08 06 12 00 12 00
+    CTRL ready      : 05                          0x05 = none (0xa0 = event)
+    CTRL mode       : 00                          normal mode
+    CTRL power      : 01
+    EVENT format    : 01   size 08                8-byte records
+    EVENT packet inf: 00                          nothing queued
+    INFO ic id      : 06 4d 34 48                 "M4H"
+
+(`mmspoll` saw 0 packets in 3 min: Android's `mms_ts` IRQ thread consumes the
+event FIFO, and unbinding it switches LDO34 off, so the raw event path cannot be
+exercised from userspace.  The register path above is what matters.)
+
+LDO34 register/bits confirmed against Samsung's own driver, not guessed
+(`Exynos7870/android_kernel_samsung_exynos7870` `lineage-15.1`,
+`drivers/regulator/s2mpu05.c` + `include/linux/mfd/samsung/s2mpu05.h`):
+
+- `ldo_addrs[] = {0x2b..0x46, 0x47..0x51}` for LDO1..35 => **LDO34 = 0x50**.
+- `S2MPU05_ENABLE_SHIFT 0x06`, `ENABLE_MASK = 0x03 << 6 = 0xc0`,
+  `SEC_OPMODE_ON = 0x3 << 6 = 0xc0` (s2m_enable() writes exactly that).
+- LDO34 is `_MIN2` (1800000) + `_STEP2` (25000) with `VSEL_MASK 0x3f`
+  => 3.3 V = 60 = `0x3c`, on = `0xfc`.
+- DT says the node is literally `.../s2mpu05_pmic@66/regulators/LDO34`
+  (`regulator.26/of_node` in recovery), name `tsp_dvdd`, `state=enabled` only
+  while `mms_ts` is bound.
+
+So `a5xelte_tsp_power()` in `0213` writes the right register with the right
+value; what is left is only the XNU-side S3C transfer, which mirrors the
+fuel-gauge `s3c_read()` that already works and matches the s3c24xx Linux
+sequence for a 2-byte register phase.
+
+Also: the PMIC is 10-bit addressed (`/sys/bus/i2c/devices/0-a066`, i.e.
+`s2mpu05_pmic@66` on `hsi2c@10510000`), which is why userspace `i2c-dev`
+(`I2C_M_TEN`) fails with EREMOTEIO - not a problem for the kernel, whose
+`pm_read()`/`pm_write()` already do 10-bit (`(addr & 0x7f) << 10`).
+
+Build state: run `49661954660` (macos-15-intel, sha ea71227, `0213`) sat in
+`Deps` (`brew install`) for ~50 min with no step progress, so a second run
+`49670568660` (macos-26, same sha, `workflow_dispatch -f runner=macos-26`) was
+queued in parallel.  `watch_run.ps1` is packing `boot_v41.img` from 49661954660
+and `boot_v42.img` from 49670568660.  Whichever finishes first gets flashed.
+Phone was flashed back to `boot_v34.img` (no touch support) so it boots.
+
+### Resume after the PC is switched off
+
+The CI builds keep running on GitHub; only the local watchers die.
+
+    xnu run 49670568660  macos-26       sha ea71227  (0213 touch)
+    xnu run 49661954660  macos-15-intel sha ea71227  (was stuck in Deps)
+
+When back: `powershell -ExecutionPolicy Bypass -File C:\Users\blaze\work\j7velte\resume_touch.ps1`
+- packs `boot_v42.img` (or v41) from whichever run succeeded, args = the v34
+  set plus `a5log=1 on7input=1 on7touch=1 on7tsp=1`,
+- then `flash_boot.ps1` waits for recovery and flashes it.
+After the boot: `pull_a5log.ps1` then read `logs\a5log-*.txt` for
+`USB> tsp: LDO34 0x.. -> 0xfc (on, 3300 mV)` and
+`ON7 INPUT: touch "J7_IRIS" 720x1280 nodes 14x24 ready 0xa0`, then
+`ON7 INPUT: touch slot 0 raw ...`.
+
+Phone state right now: OrangeFox recovery, BOOT = `boot_v34.img` (no touch).

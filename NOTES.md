@@ -1841,3 +1841,27 @@ but a non-iPhone point size, so not the default).
 The console is also still painted over the UI: `AppleCLCD::present()` sets
 `sweet_console_muted` on the first frame only when `a5fb_noconsole=1`, which is
 what hides the kernel log behind the lockscreen.
+
+### v32: the first 0202 build failed to link (2026-12-15)
+
+`SweetHID.cpp` is C++, `a5xelte_touch.c` is C, so the geometry getter needed
+`extern "C"`; without it the link died with
+
+    Undefined symbols for architecture arm64:
+      _a5xelte_touch_geometry ... (declaration possibly missing extern "C")
+
+That is fixed in 0202 itself, so the patch is unchanged apart from the one
+keyword.
+
+v32 boot args add `sweetfb_2x=1` on top of v30/v31:
+
+* `sweetfb_hz=30` - present the recorded frame 30 times a second instead of the
+  default 10 (the panel copy is the expensive part and it is what made the UI
+  feel like a slideshow).
+* `sweetfb_2x=1` - `display-scale=2`, i.e. 414x736 points: an iPhone layout and
+  828x1472 pixels of canvas instead of the 1242x2208 (414x736 @3x) canvas that
+  iOS picks by default because the panel looks high-density. This is the
+  "looks like a tablet" fix, and @2x also cuts the scaled present to well under
+  half the pixels, so it is faster too.
+* `a5fb_noconsole=1` - stop the kernel text console painting over the first
+  UI frame.

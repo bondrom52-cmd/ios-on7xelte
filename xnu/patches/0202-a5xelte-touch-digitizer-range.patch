@@ -100,7 +100,7 @@
 +	 * right/down, so the right and bottom of the screen never answered.
 +	 */
 +	{
-+		extern void a5xelte_touch_geometry(int *w, int *h);
++		extern "C" void a5xelte_touch_geometry(int *w, int *h);
 +		int gw = 0, gh = 0;
 +
 +		a5xelte_touch_geometry(&gw, &gh);

@@ -1802,3 +1802,42 @@ bulk-IN path replays the console ring from the start of the boot, so a late
 reader still gets the whole boot. `flash_boot.ps1` now starts it next to the
 libusb capture. Boot arg stays `a5usb=3` so the `USB>` commands (help, info,
 replay, ps, top, rd, reboot, recovery) are accepted on that port too.
+
+### v30 reaches the SpringBoard home screen; touch and lag (2026-12-15)
+
+v30 (`cpus=8`, kprintf spam off, turnstile fix, `assertions=0`) boots all the
+way to the **lockscreen and home screen**: status bar, dock, Photos, App Store,
+Settings, Phone, Safari, Messages, two "Waiting..." restore placeholders. The
+physical Home key works (sweet_hid_key -> kHIDUsage_Csmr_Menu), which is how it
+was unlocked; touch is the problem.
+
+Two separate defects, both in the digitizer path:
+
+* **Range mismatch (0202).** `SweetHIDTouch` normalised against the *panel*
+  (`fLogicalW = 720`, `fLogicalH = 1280` for A5XELTE) while the ZT7538 reports
+  in its own grid, which the driver itself reads from the chip
+  (`0x00c0`/`0x00c1`, logged as `geometry=%ux%u`). on7xelte's digitizer is
+  1080x1920, so every tap landed 1.5x too far right and down: the left/top of
+  the screen answered, the right/bottom looked dead (`touch works but doesn't
+  register fully`). 0202 publishes the chip's range from
+  `bsd/dev/a5xelte_touch.c` (`a5xelte_touch_geometry()`) and has
+  `SweetHIDTouch::start` use it (fallback 1080x1920), and clamps x against
+  `fLogicalW` instead of the hardcoded 1079.
+* **Worker suicide (0202).** The contact worker treated *idle* as a fault
+  (`idle_ticks >= 600` = 3 s without a touch) and called `a5touch_recover()`;
+  after three failed recoveries it did `break` and never reported again, so
+  touch died for the rest of the boot. Now only transfer errors trigger a
+  recovery, idle backs off to 60 s, and a failed recovery just retries (250 ms
+  backoff) instead of stopping the worker.
+
+Lag: `AppleCLCD::swap()` records the frame and the vsync timer presents it
+every `fFlushTicks` ticks, i.e. **10 Hz by default** (`sweetfb_hz`). The panel
+is 720x1280 but the presented surface is `SWEET_FB_LOGICAL_W/H` (1242x2208 for
+this board) scaled down by `fScaleX`, so a present is ~3 MB of scaled copies
+split over `sweetfb_workers` (4). `sweetfb_hz=30` triples the refresh;
+`sweetfb_native=1` skips the scale entirely (720x1280, panel digitizer range,
+but a non-iPhone point size, so not the default).
+
+The console is also still painted over the UI: `AppleCLCD::present()` sets
+`sweet_console_muted` on the first frame only when `a5fb_noconsole=1`, which is
+what hides the kernel log behind the lockscreen.

@@ -5,8 +5,8 @@
 # libdrm. Patches and hakios-drm come from the Galaxy A50 port (see README.md here).
 #
 #   tools/mesa/mk-mesa-ios.sh OUT       OUT gets libOSMesa.8.dylib and libglapi.0.dylib, install names
-#                                       @rpath/... (the phone has them beside gl_test in /usr/local/bin: the
-#                                       kernel's file installer makes no directories), stripped (-x), ad-hoc signed
+#                                       /usr/lib/... (that directory exists in the iOS root; the kernel's
+#                                       file installer, on7put, makes no directories), stripped (-x), ad-hoc signed
 # Size matters: the files ride inside the kernel image (32 MiB BOOT partition), so -Os and -dead_strip.
 set -euo pipefail
 VERSION=25.0.7
@@ -64,7 +64,8 @@ meson setup build mesa-$VERSION --cross-file cross.ini --wrap-mode=nofallback \
 	-Dgallium-xa=disabled -Dlmsensors=disabled -Dbuild-tests=false
 ninja -C build src/gallium/targets/osmesa/libOSMesa.8.dylib
 
-# the library and what it needs that is not the system's (@rpath/..., found by the program's rpath)
+# the library and what it needs that is not the system's (/usr/lib/..., an absolute path: the phone's
+# dyld refuses @rpath for backboardd's inserted library, "security policy does not allow @ path expansion")
 osm=build/src/gallium/targets/osmesa/libOSMesa.8.dylib
 otool -L $osm
 cp $osm "$OUT/libOSMesa.8.dylib"
@@ -74,7 +75,7 @@ for dep in $(otool -L $osm | awk 'NR > 1 { print $1 }' | grep -v '^/usr/lib/\|^/
 	src=$(find build -name "$name" -type f | head -1)
 	[ -n "$src" ] || { echo "missing $dep"; exit 1; }
 	cp "$src" "$OUT/$name"
-	install_name_tool -change "$dep" @rpath/$name "$OUT/libOSMesa.8.dylib"
+	install_name_tool -change "$dep" /usr/lib/$name "$OUT/libOSMesa.8.dylib"
 done
 # SYMS=DIR: the libraries as built, before strip -x (symbols of the static functions, for eagl's
 # glprof=US profile lines "hakios-prof: libOSMesa.8.dylib+0xOFFSET": the same offsets, strip changes no code)
@@ -84,7 +85,7 @@ if [ -n "${SYMS:-}" ]; then
 fi
 for f in "$OUT"/*.dylib; do
 	strip -x "$f"
-	install_name_tool -id @rpath/$(basename "$f") "$f"
+	install_name_tool -id /usr/lib/$(basename "$f") "$f"
 	codesign -f -s - "$f"
 done
 otool -L "$OUT"/*.dylib

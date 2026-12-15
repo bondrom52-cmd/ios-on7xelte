@@ -23,7 +23,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    # push runs (no inputs) use the Intel pool: the arm64 macos-15 pool is capacity-starved
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -49,8 +50,10 @@ jobs:
           $CC -O2 -Wall -Werror -o out/bin/gl_test tools/gl_test/gl_test.c \
             out/lib/*.dylib
           # the phone's dyld refuses @rpath here ("security policy does not allow @ path expansion",
-          # xnu91 boot): the library by its path on the phone, beside gl_test (on7put makes no directories)
-          install_name_tool -change @rpath/libOSMesa.8.dylib /usr/local/bin/libOSMesa.8.dylib out/bin/gl_test
+          # xnu91 boot): the library by its absolute path in the iOS root. /usr/lib exists in the
+          # root; /usr/local/bin does not, and on7put (the kernel's file installer) makes no
+          # directories.
+          install_name_tool -change @rpath/libOSMesa.8.dylib /usr/lib/libOSMesa.8.dylib out/bin/gl_test
           $CC -O2 -Wall -Werror -framework IOKit -o out/bin/mali_test tools/mali_test/mali_test.c
           # libon7gl.dylib (tools/eagl): EAGLContext on Mesa inside backboardd (xnu 0196, boot-arg on7gl=1)
           M=$RUNNER_TEMP/mesa/mesa-25.0.7
@@ -58,10 +61,11 @@ jobs:
           wc -l $RUNNER_TEMP/exported-gl.txt
           python3 tools/eagl/mkeagl.py tools/eagl/eagl_slots.txt $M/src/mapi/glapi/registry/gl.xml \
             $RUNNER_TEMP/exported-gl.txt tools/eagl/eagl.c > $RUNNER_TEMP/eagl_gen.h
-          $CC -O2 -dynamiclib -install_name /usr/local/bin/libon7gl.dylib -I$RUNNER_TEMP -Itools/eagl \
+          $CC -O2 -dynamiclib -install_name /usr/lib/libon7gl.dylib -I$RUNNER_TEMP -Itools/eagl \
             -framework CoreFoundation -framework IOKit -framework IOSurface -lobjc out/lib/libOSMesa.8.dylib \
             -o out/bin/libon7gl.dylib tools/eagl/eagl.c tools/eagl/gl_osmesa.c tools/eagl/surface_checksum.c
-          install_name_tool -change @rpath/libOSMesa.8.dylib /usr/local/bin/libOSMesa.8.dylib out/bin/libon7gl.dylib
+          install_name_tool -change @rpath/libOSMesa.8.dylib /usr/lib/libOSMesa.8.dylib out/bin/libon7gl.dylib
+          for f in out/lib/*.dylib; do install_name_tool -id /usr/lib/$(basename $f) $f; done
           otool -L out/bin/libon7gl.dylib
           for f in out/bin/*; do codesign -f -s - --entitlements tools/on7wifid/on7wifid-ents.plist $f; done
           otool -L out/bin/gl_test

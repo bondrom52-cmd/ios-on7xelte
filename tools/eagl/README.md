@@ -3,11 +3,11 @@
 CoreAnimation's render server (backboardd) draws with Metal, else OpenGL ES (EAGLContext), else
 its own CPU rasterizer. The J7 has no Metal device and no Apple GLES driver, so today it draws on
 the CPU. This library, inserted into backboardd, replaces the EAGLContext methods CoreAnimation
-uses and hands its OpenGL ES calls to Mesa 25.0.7 panfrost (`tools/mesa`, `/usr/local/bin/
+uses and hands its OpenGL ES calls to Mesa 25.0.7 panfrost (`tools/mesa`, `/usr/lib/
 libOSMesa.8.dylib`), i.e. to the GPU through HakiosMali.
 
 How it gets in (xnu patch 0196, only with boot-arg `on7gl=1`): the kernel starts backboardd with
-`DYLD_INSERT_LIBRARIES=/usr/local/bin/libon7gl.dylib` and answers backboardd's dyld policy
+`DYLD_INSERT_LIBRARIES=/usr/lib/libon7gl.dylib` and answers backboardd's dyld policy
 request (AMFI 0x5a) with "allow all". Its lines go to the kernel log through `kern.on7gl_log`
 (`ON7 GL> ...` in the USB log). Built by `.github/workflows/mesa.yml` (artifact `gpu-userland`,
 `bin/libon7gl.dylib`).

@@ -211,15 +211,15 @@
 +			(void)mip_write1(MIP_LOG, MIP_LOG_TRIGGER, 0);
 +			continue;
 +		}
-+		if (st != MIP_ST_READY && st != MIP_ST_NONE) {
-+			if (ts.fails++ < 2) {
-+				printf("ON7 INPUT: touch ready status 0x%02x\n", st);
-+			}
-+			return;
++		if (st != MIP_ST_READY && st != MIP_ST_NONE && shown++ < 4) {
++			printf("ON7 INPUT: touch ready status 0x%02x\n", st);
 +		}
-+		if (st == MIP_ST_NONE) {
-+			break;
-+		}
++		/*
++		 * 0213: the packet is not gated on the ready status - the
++		 * packet info says by itself whether anything is queued
++		 * (size 0 = nothing), so an unexpected ready value cannot
++		 * stop the reports.
++		 */
 +		if (mip_read(MIP_EVENT, MIP_EVENT_INFO, &info, 1)) {
 +			goto dead;
 +		}

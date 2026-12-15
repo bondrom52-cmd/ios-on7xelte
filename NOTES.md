@@ -1982,3 +1982,42 @@ and costs seconds per update instead of a kernel rebuild.
 Also: v33 (touch, run `49639106965`, kernel sha256 F4B2509B...) packed as
 `boot_v33.img` (`1ACE18C6...`), boot args as v34 (no kprintf spam).
 `0205`/`0206` (quiet console + `ON7 ` passthrough) are in the next build.
+
+### 2026-12-15 (night): two wrong-driver panics, and the persistent log
+
+The v33 "touch" image was packed with `pack_boot.ps1 -Extra ""` (its default),
+so it went out **without** `amfi_get_out_of_my_way=1`/`cs_enforcement_disable=1`
+and launchd was CS_KILLED on the first exec:
+
+    panic(cpu 1 caller 0xfffffff007b18fec): unexpected SIGKILL of launchd
+    (CS_KILLED) with reason -- namespace 9 code 0xe ... handshake structure
+    not initialized
+
+namespace 9 is OS_REASON_EXEC.  `pack_boot.ps1` now defaults to the whole v34
+arg set, so a bare repack cannot drop AMFI/sweetfb again.  v36 = the same touch
+kernel with the right args (`7024D6A3...`).
+
+`a5touchprobe=1` is poison on j7velte: `bsd/dev/a5xelte_touch.c` is the **A5
+2016** probe (I2C2 `0x13850000`, PMIC LDO33 `0x4e`, ZT7538 at 0x70) and the
+first register poke aborts on this SoC's HUB (`kernel data abort`, v38).  The
+driver that matters is `bsd/dev/on7xelte_input.c` (RMI4 at 0x70 on i2c_3
+`0x13840000`, ATTN gpc3-2, on by default).  Never pass `a5touchprobe`.
+
+v39 (no `a5fb_noconsole`, so the log stays on the panel) shows no touch still;
+the panel is not a usable log, so:
+
+- `ios/tools/a5log.py` + `pull_a5log.ps1` decode the persistent console ring
+  that 0047 already writes: header `A5LOG1` in the **SYSTEM** GPT entry,
+  4 MiB ring after it, `dd bs=512 count=8193` in recovery.  The ring is fed
+  from `_cnputs()` *before* the mute check, so it holds the whole boot log,
+  touch prints included.
+- `0210-a5xelte-log-any-root.patch`: `emmc_log_start()` required
+  `emmcroot=USERDATA`; with J7WIN the ring never started.  The overlap check
+  already keeps the ring out of the root, so the name test is gone.
+- `0211-a5xelte-touch-diag.patch`: `touch_wake()` failed silently.  It now
+  prints which transfer failed with the ATTN pin, a rate-limited retry line,
+  and the first 8 contacts (slot, type, x, y, z).
+
+Boot args from here: the v34 set + `a5fb_noconsole=1` (keep the panel clean,
+the ring keeps the log) + `a5log=1` + `on7input=1 on7touch=1`
+(+ `on7mali=2 on7malistep=8 on7put=1 on7gl=1 on7tail=1` for the GPU).

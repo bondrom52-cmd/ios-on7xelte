@@ -1865,3 +1865,60 @@ v32 boot args add `sweetfb_2x=1` on top of v30/v31:
   half the pixels, so it is faster too.
 * `a5fb_noconsole=1` - stop the kernel text console painting over the first
   UI frame.
+
+## 2026-12-15 (late): the GPU is a port, not a new project - T830 on j7velte
+
+### Correction: this phone is Exynos 7870 / Mali-T830, like the J7 Prime
+
+The board DT inside `boot_stock.img` (FDT at `0x1335800`) says
+
+    samsung, J7VE LTE LTN OPEN 02A
+    7Samsung J7VE LTE LTN rev02A board based on Exynos7870
+
+and every node in it is the 7870 set: `samsung,exynos7870-clock`,
+`samsung,exynos7870-pmu`, `mali@11400000` with `interrupt-names JOB MMU GPU`
+(SPIs 0x11a/0x11b/0x119 = GIC 314/315/313) and `pd-g3d@10484000` (PMU + 0x4000).
+So the J7 NXT/Neo is not a 7580/Mali-T720 machine; it is the same platform the
+J7 Prime port already runs CoreAnimation on. The "7580 / T720" line in the
+conversation was wrong.
+
+### What the J7 Prime already proved (from the sections above)
+
+xnu96-100 + `libon7gl.dylib` put CoreAnimation on the Mali through Mesa
+panfrost: `hakios-gl: 8 of 8 methods of EAGLContext are ours`, zero-copy
+IOSurfaces (0198), @2x 828x1472 ~16 ms small frames. Boot args used there:
+`sweetfb_hz=60 on7mali=1 on7malistep=8 on7put=1 on7gl=1`.
+
+### What is different on this phone: no `/usr/local/bin`
+
+`NanaZip` reads `ios-root.raw` (the exact 20 GiB image on J7WIN): `iOSRoot/usr`
+holds only `bin lib libexec sbin share`. `/usr/local` does not exist, and the
+kernel's file installer (0194, `on7put`) creates no directories. So the GPU
+userland is installed in **`/usr/lib`**, which the Apple rootfs has:
+
+- `mesa.yml` / `mk-mesa-ios.sh` now build with install names `/usr/lib/...`
+  (commit `2261fef`), `libon7gl.dylib` included.
+- `0203-a5xelte-on7gl-in-usr-lib.patch`: 0196's injected env string becomes
+  `DYLD_INSERT_LIBRARIES=/usr/lib/libon7gl.dylib`.
+- `0204-a5xelte-gpu-userland-payload.patch` (generated, see
+  `make_gpu_payload.ps1` + `make_patch_0204.py`): adds
+  `bsd/kern/on7put_payload.h` carrying `libon7gl.dylib`, `libOSMesa.8.dylib`
+  and `libglapi.0.dylib` (zlib level 9), installed at boot with `on7put=1`.
+  The header rides in the kernel image; the BOOT limit is the DTB at
+  `0x1335800` -> 20,137,984 bytes for loader+kernel+payload, and the current
+  kernel is ~17.0 MiB, so ~3 MiB of compressed payload fit.
+
+### Boot args for the first GPU boot
+
+`sweetfb_hz=30 sweetfb_2x=1 on7mali=2 on7malistep=8 on7put=1 on7gl=1`
+plus the v34 AMFI/turnstile set. `on7mali=2` (not 1) because mode 2 powers the
+G3D domain on when S-Boot left it off; mode 1 only reads. `a5fb_noconsole=1`
+is left out for this boot so `ON7 MALI:` / `ON7 PUT:` / `ON7 GL:` lines reach
+the panel (the USB CDC console still enumerates nowhere on Windows).
+
+### CI
+
+- touch kernel (0202): run `49639106965`, commit `6a7786b`, 20:24Z.
+- GPU userland (mesa, /usr/lib install names): run `49644573403`, commit
+  `2261fef`, 20:52Z (macos-15-intel; the macos-26 duplicate `49645741452` was
+  cancelled).

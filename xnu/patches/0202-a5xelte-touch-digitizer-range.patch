@@ -28,12 +28,12 @@
  	(void)assert_wait_deadline(&a5_touch_sleep, THREAD_UNINT, deadline);
  	thread_block(THREAD_CONTINUE_NULL);
  }
-@@ -462,15 +476,25 @@
+@@ -462,15 +476,28 @@
  			} else {
  				errors = 0;
  			}
 -		} else if (idle_ticks < 600) {
-+		} else if (idle_ticks < 12000) {
++		} else if (idle_ticks < 120000) {
  			idle_ticks++;
  		}
 -		if (errors >= 8 || idle_ticks >= 600) {
@@ -46,12 +46,15 @@
 +		 * 0202: the digitizer is idle most of the time, so idle is not a
 +		 * fault.  Only transfer errors ask for a recovery, and a worker
 +		 * never stops for good: it backs off and keeps trying, otherwise
-+		 * the screen goes dead for the rest of the boot.
++		 * the screen goes dead for the rest of the boot.  Idle is only a
++		 * ten-minute watchdog: a recovery power-cycles the controller, and
++		 * doing that while the user reaches for the screen loses the first
++		 * tap.
 +		 */
-+		if (errors >= 8 || idle_ticks >= 12000) {
++		if (errors >= 8 || idle_ticks >= 120000) {
 +			if (recoveries < 8) {
 +				printf("A5XELTE TOUCH: recovery reason=%s attempt=%u\n",
-+				    errors >= 8 ? "transfer" : "idle IRQ", recoveries + 1);
++				    errors >= 8 ? "transfer" : "idle watchdog", recoveries + 1);
 +			}
 +			if (a5touch_recover()) {
 +				recoveries = 0;
@@ -61,7 +64,7 @@
  			}
  			errors = 0;
  			idle_ticks = 0;
-@@ -562,6 +586,8 @@
+@@ -562,6 +589,8 @@
  		    crc, x, y);
  		goto fail;
  	}
@@ -70,7 +73,7 @@
  	printf("A5XELTE TOUCH: firmware CRC=%#x geometry=%ux%u\n", crc, x, y);
  	if (!a5touch_cmd(0x0000) || !a5touch_write_reg(0x00f0, 0) ||
  	    !a5touch_write_reg(0x0010, 0) ||
-@@ -613,6 +639,14 @@
+@@ -613,6 +642,14 @@
  	} else {
  		printf("A5XELTE TOUCH: contact thread start failed\n");
  	}

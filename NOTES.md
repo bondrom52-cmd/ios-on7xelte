@@ -1922,3 +1922,63 @@ the panel (the USB CDC console still enumerates nowhere on Windows).
 - GPU userland (mesa, /usr/lib install names): run `49644573403`, commit
   `2261fef`, 20:52Z (macos-15-intel; the macos-26 duplicate `49645741452` was
   cancelled).
+
+### 2026-12-15 (later): no boot log on the panel, GPU payload encoding
+
+User asked, after the Mali probe boot: "just fix touch and gpu and remove the debug
+kernel annoying on boot".  The 30-60 s of kprintf lines between `serial_init` and
+backboardd's first frame are what is still drawn on the panel with
+`a5fb_noconsole=1`: AppleCLCD::present only mutes the console at the first GUI
+frame.  New patches on top of 0202:
+
+- `0205-a5xelte-on7-lines-through-mute.patch` (osfmk/console/serial_console.c):
+  with the console muted, a line whose chunk starts with `ON7 ` is still drawn
+  (Mali/on7put/on7gl bring-up), everything else only goes to the persistent log.
+- `0206-a5xelte-mute-boot-log-from-start.patch` (pexpert/arm/pe_serial.c):
+  `a5fb_noconsole=1` mutes the console at `fbcon_probe()` (serial_init), so the
+  boot log never reaches the screen; panics and `ON7 ...` still draw.
+- `0207-a5xelte-on7put-base64-payload.patch` (bsd/kern/bsd_init.c): the on7put
+  payload is base64 in the kernel image (high bit of `zlen`), 4/3 of its size
+  instead of 5x for `0x%02x,` hex.  `tools/on7put-payload.py` emits it.
+  Reason: kernel 16,974,424 B, DTB at 0x1335800 -> 20,137,984 B, so ~3.1 MB left;
+  the GPU userland is ~1-2 MB compressed.
+- `0203-a5xelte-on7gl-in-usr-lib.patch` regenerated LF (`git apply` on Linux).
+
+Local only until the touch build (`49639106965`) finishes: pushing `xnu/patches/**`
+starts a new xnu run and cancels the one in progress.  Next: commit + push 0203,
+0205, 0206, 0207, then the combined kernel with touch + GPU payload (0204, from
+the `mesa` run `49644573403` artifact).
+
+### 2026-12-15 (evening): the GPU userland goes in the J7WIN tail, not the kernel
+
+Measured the `mesa` artifact (run `49644573403`): `libOSMesa.8.dylib` is
+11,239,024 B and `libon7gl.dylib` 643,872 B; no `libglapi` (the glapi is static
+in OSMesa).  zlib -9 gives 2,953,125 B; xz -6 2,134,632 B.  With the kernel at
+16,974,488 B and the DTB at 0x1335800 (20,140,032 B) there are ~3.16 MB: even
+base64 of xz plus line overhead would be 3.17 MB, and zlib does not fit.  So
+`0204` (payload in the image, hex) and `0207` (base64 in the image) are dropped.
+
+Instead the files are staged **outside the HFS+ volume**: the volume header says
+`blockSize 4096 x totalBlocks 5,242,880 = 21,474,836,480 B`, exactly the 20 GiB
+root image, while J7WIN (p25) is 43,991,006 sectors = 22,523,395,072 B.  The
+last ~1 GiB of the partition is not part of any allocation.
+
+- `tools/on7tail-blob.py`: manifest at ON7TAIL_BASE (20 GiB, sector 41,943,040)
+  + the files at 512 B boundaries (magic `ON7TAIL1`, path/mode/len/off/fnv per
+  entry, 4096 B header).  `make_tail.ps1 <mesa run>` builds it; `flash_tail.ps1`
+  pushes it and `dd seek=41943040`, then reads it back and compares md5.
+- `0208-a5xelte-emmc-partition-read.patch`: `a5xelte_emmc_read_part(off, buf,
+  len)` - raw sectors of the root partition through the existing DMA/PIO read
+  path (64 KiB bounce, any alignment).
+- `0209-a5xelte-on7tail-install.patch`: `on7tail_install()` (boot-arg
+  `on7tail=1`) reads the manifest, checks the FNV-1a 64 of every file, and
+  writes it with the 0194 helpers (`on7put_write`, uid/gid 0, mode, fsync);
+  a file that is already the payload is left alone, so an 11 MB Mesa is written
+  once.
+
+This removes the BOOT size ceiling for every future file (test programs too),
+and costs seconds per update instead of a kernel rebuild.
+
+Also: v33 (touch, run `49639106965`, kernel sha256 F4B2509B...) packed as
+`boot_v33.img` (`1ACE18C6...`), boot args as v34 (no kprintf spam).
+`0205`/`0206` (quiet console + `ON7 ` passthrough) are in the next build.

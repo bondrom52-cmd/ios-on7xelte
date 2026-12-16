@@ -2166,3 +2166,11 @@ Phone state right now: OrangeFox recovery, BOOT = `boot_v34.img` (no touch).
 - Repo pushed to GitHub (`f92f9a3`); phone left in OrangeFox recovery with
   `boot_v34.img` in BOOT. To resume touch: `resume_touch.ps1` or flash
   `boot_v41.img` then `pull_a5log.ps1`.
+
+Update, same day: the user needed the disk space, so the 6.8 GB backup folder
+(`Documents\j7velte-ios-backup-20261216`), the redundant gz parts in
+`artifacts\ios-root-49299014525`, the `chk*.img` read-back dumps and
+`%TEMP%\opencode` scratch were deleted. Everything needed to resume is still
+in `work\j7velte` + GitHub (`f14ff51`); `boot_v41.img` and `boot_v34.img` are
+in `work\j7velte`. The only copies of the original J7WIN data (`backup\j7win.raw`,
+21.5 GB) and the uncompressed root (`ios-root.raw`, 20 GB) are in `work\j7velte`.

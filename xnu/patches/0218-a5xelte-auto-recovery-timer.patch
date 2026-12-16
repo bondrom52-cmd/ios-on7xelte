@@ -1,0 +1,57 @@
+--- a/bsd/dev/a5xelte_usb.c
++++ b/bsd/dev/a5xelte_usb.c
+@@ -1129,6 +1129,18 @@
+ 	printf("USB> %s: still running?\n", what);
+ }
+ 
++/* 0218: boot-arg a5recover=SECONDS: reset into recovery after SECONDS (unattended testing). */
++static void
++ud_recover_thread(void *arg, wait_result_t wr __unused)
++{
++	unsigned secs = (unsigned)(uintptr_t)arg;
++
++	printf("A5XELTE USB: auto-recovery in %u s\n", secs);
++	ud_sleep_ms(secs * 1000);
++	printf("A5XELTE USB: auto-recovery: time is up\n");
++	ud_reset(A5_REASON_RECOVERY, "auto-recovery");
++}
++
+ /* Read-only register dump; SoC peripheral space only (no DRAM). */
+ static void
+ ud_rd(uint64_t pa, uint32_t count)
+@@ -1467,9 +1479,21 @@
+ void
+ a5xelte_usb_start(void)
+ {
+-	static bool started;
+-	int mode = 0;
+-
++	static bool started, recover_started;
++	int mode = 0, recover = 0;
++	thread_t thread;
++
++	PE_parse_boot_argn("a5recover", &recover, sizeof(recover));
++	if (recover > 0 && !recover_started) {
++		recover_started = true;
++		if (ud.pmu == NULL) {
++			ud.pmu = ml_io_map(PMU_PA, 0x1000);
++		}
++		if (ud.pmu != NULL &&
++		    kernel_thread_start(ud_recover_thread, (void *)(uintptr_t)(unsigned)recover, &thread) == KERN_SUCCESS) {
++			thread_deallocate(thread);
++		}
++	}
+ 	PE_parse_boot_argn("a5usb", &mode, sizeof(mode));
+ 	if (mode <= 0 || started) {
+ 		return;
+@@ -1477,7 +1501,9 @@
+ 	started = true;
+ 	ud.fsys = ml_io_map(CMU_FSYS_PA, 0x1000);
+ 	ud.mif = ml_io_map(CMU_MIF_PA, 0x1000);
+-	ud.pmu = ml_io_map(PMU_PA, 0x1000);
++	if (ud.pmu == NULL) {
++		ud.pmu = ml_io_map(PMU_PA, 0x1000);
++	}
+ 	ud.dwc = ml_io_map(DWC3_PA, DWC3_SIZE);
+ 	ud.phy = ml_io_map(PHY_PA, 0x1000);
+ 	if (!ud.fsys || !ud.mif || !ud.pmu || !ud.dwc || !ud.phy) {

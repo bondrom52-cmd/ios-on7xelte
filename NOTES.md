@@ -2149,3 +2149,20 @@ After the boot: `pull_a5log.ps1` then read `logs\a5log-*.txt` for
 `ON7 INPUT: touch slot 0 raw ...`.
 
 Phone state right now: OrangeFox recovery, BOOT = `boot_v34.img` (no touch).
+
+### 2026-12-16: backup before the phone is reused for another project
+
+- xnu run `49661954660` (macos-15-intel, `ea71227`, patches through `0213`)
+  finished **success** at 23:29Z. Parallel macos-26 run `49670568660` failed.
+- `boot_v41.img` (sha256 `6FED1942...78A9D`) was packed from that kernel with
+  `a5log=1 on7input=1 on7touch=1 on7tsp=1`; it contains the MMS-438 MIP4 touch
+  driver + LDO34 power routine but has **not been booted yet**.
+- Full backup written to `C:\Users\blaze\Documents\j7velte-ios-backup-20261216\`
+  (6.8 GB): git bundle, tools+sources zip, all boot/payload images zip, the
+  gz parts of the 20 GiB iOS root, the successful run's kernel artifact, the
+  phone's `/sdcard/Fox`, `SHA256SUMS.txt`, and `README.md` (manifest + restore
+  steps). Not duplicated: `backup\j7win.raw` (21.5 GB, the original J7WIN
+  partition, sha256 in its sidecar) and the uncompressed `ios-root.raw`.
+- Repo pushed to GitHub (`f92f9a3`); phone left in OrangeFox recovery with
+  `boot_v34.img` in BOOT. To resume touch: `resume_touch.ps1` or flash
+  `boot_v41.img` then `pull_a5log.ps1`.

@@ -2174,3 +2174,83 @@ Update, same day: the user needed the disk space, so the 6.8 GB backup folder
 in `work\j7velte` + GitHub (`f14ff51`); `boot_v41.img` and `boot_v34.img` are
 in `work\j7velte`. The only copies of the original J7WIN data (`backup\j7win.raw`,
 21.5 GB) and the uncompressed root (`ios-root.raw`, 20 GB) are in `work\j7velte`.
+
+### 2026-12-16: recovery-flashable restore ZIP -> final 4-part installer (tested)
+
+Deliverables on the PC desktop (`C:\Users\blaze\Desktop\`), flash **in order 1 -> 2 -> 3 -> 4**
+from OrangeFox recovery via `adb sideload` (or copy to SD/OTG and install):
+- `iOS-j7velte-flash-part1.zip`  739,323,048 B  sha256 `64a3a80a...46cf6cf72`
+  BOOT (`boot_v34.img`; `boot_v41.img` alternative) + GPU tail at J7WIN 20 GiB +
+  root slice 1 (raw 0..2.5 GiB)
+- `iOS-j7velte-flash-part2.zip`  1,583,954,248 B  sha256 `651c8367...ee1a267bd`
+  root slice 2 (raw 2.5..5 GiB)
+- `iOS-j7velte-flash-part3.zip`  1,472,026,375 B  sha256 `bf0c029b...f767c1c6ee6`
+  root slice 3 (raw 5..7.5 GiB)
+- `iOS-j7velte-flash-part4.zip`  2,095,953,047 B  sha256 `6b36f902...01dceb0cc2`
+  root slice 4 (raw 7.5..20 GiB) + final marker/HFS checks
+- `iOS-j7velte-flash-README.txt`: full instructions + hashes (also inside each zip as README.txt).
+
+Why 4 parts: OrangeFox's zip reader rejects any archive over 4 GiB
+(`ZIP file is corrupt!`; a 3 GB test zip runs, 4.3 GB / 5.89 GB are rejected),
+and its adb sideload service truncates the transferred file size to 32 bits
+(the 5,857,798,826 B zip was advertised as 1,562,831,530 B), so every zip must
+be < 4 GiB.  The 20 GiB root compresses to 5.8 GiB of gzip; it is split on
+gzip-member boundaries into 4 independently verified raw slices.
+
+Slices (all checksummed from `ios-root.raw`, full sha256
+`d488b2c2f67485efeb76553d04a0ae111b249bcff46f6813d2260eb09a36b335`):
+- s1 raw 0..2,684,354,560 B  sha256 `0cab7270c09dc0a0ad19f86547d73c26cf73ea784ca39cce6693162b0bd9d2ea`
+  gzip `zipbuild/ios-root.img.gz` bytes 0..660,313,091 (`root1.img.gz` in part1)
+- s2 raw sha256 `04237f3249ac70d912fa45d181dc09327093f4e0f992d9e7176f806c1fe60426`
+  gzip bytes 660,313,091..2,244,256,804 (`root2.img.gz`)
+- s3 raw sha256 `59ecfa61adf9c9bd6dd60cfb960480ae9f11129b109354b78ebffe710716c87c`
+  gzip bytes 2,244,256,804..3,716,272,535 (`root3.img.gz`)
+- s4 raw 8,053,063,680..21,474,836,480 B sha256
+  `b542cbd0e213910d0403e057ed47b647ae86fbb62fba7d48593f8a071b978449`
+  gzip bytes 3,716,272,535..5,812,213,990 (`root4.img.gz`)
+
+Installer design: shell-script `META-INF/com/google/android/update-binary`
+(`#!/sbin/sh`, `/sbin/sh` is bash; unsigned zip needs `tw_signed_zip_verify 0`).
+Each part stores its gzip entry uncompressed (classic non-zip64), extracts the
+embedded base64 static `zcopy` helper (`mmstest/zcopy`) to `/tmp/ios-zcopy`,
+reads the entry via `zcopy ZIP OFF LEN | gunzip -c | dd of=/dev/block/by-name/J7WIN bs=1M seek=<MiB> conv=notrunc`,
+then verifies by `dd ... bs=1M skip=<MiB> count=<MiB> | sha256sum | cut -d' ' -f1`.
+Part 1 also writes BOOT (`boot.img` boot_v34; if `/sdcard/Fox/USE_V41_BOOT` exists
+uses `boot_v41.img`) and the 11,887,616 B GPU tail `on7tail.bin` at J7WIN byte 20 GiB
+(sector 41943040), verifying each by sha256.  If `dd` pipe/gunzip fails, `set -o
+pipefail` catches it.  Each part writes marker `/tmp/.ios-root-sN-ok` and
+`/sdcard/Fox/.ios-root-sN-ok` containing the slice sha256; parts 2..4 require all
+earlier markers to match, and part 4 checks all 4 markers + HFS+ magic at byte 1024.
+
+Quirks found while testing:
+- busybox `dd count=N` counts input `read()` calls (partial blocks when reading a
+  pipe), so `zcopy | gunzip | dd bs=1M count=2560` stopped after 89 MB and caused
+  `gunzip: write error code 32`.  Fix: **omit `count=` on the piped write**; the
+  gzip entry ends exactly at the slice length.  Keep `count=` only for the block-
+  device read-back verify.
+- `/sbin/twrp sideload` CLI fails with "Another threaded action is already running"
+  if the GUI has a pending page; reboot recovery first, then:
+  `adb shell "/sbin/twrp set tw_signed_zip_verify 0; ( /sbin/twrp sideload >/tmp/sl.log 2>&1 & )"`
+  then `adb sideload <zip>` (adb blocks until the installer finishes because the
+  zip is served lazily over fuse).
+- As with any <4 GiB zip, file-path install works too.
+
+End-to-end test on the phone (2026-12-16, all four parts flashed via adb sideload
+from scratch, rebooting recovery between parts): part1 144 s, part2 217 s,
+part3 203 s, part4 520 s — all slices verified on-device.  Final on-device checks:
+BOOT sha256 `962f8703a115fb96235c833add5e38c147f27eeedbf4d1064b21241cbf562efa`
+(boot_v34), tail sha256 `bef1c573e5820d58ec129d4b31a82f8f9e7e9a3b792fbe3c61577edad7974ca1`,
+HFS magic `HX`, and full J7WIN 0..20 GiB sha256
+`d488b2c2f67485efeb76553d04a0ae111b249bcff46f6813d2260eb09a36b335` (matches).
+Phone left in OrangeFox recovery with BOOT=boot_v34 and the verified root+tail in
+J7WIN; `/sdcard/Fox/.ios-root-s{1..4}-ok` marker files remain.  NOTE: if the phone
+is reused for another project and restored later, always start with part1 (do not
+start at part2/3/4 even if old markers exist).  `boot_v41.img` (MMS-438 touch) is
+still untested; to flash it instead create `/sdcard/Fox/USE_V41_BOOT` before part1.
+
+Builder/verify scripts: `zipbuild/make_parts4.py` (rebuilds all 4 zips from
+`zipbuild/ios-root.img.gz` + boot/tail + `mmstest/zcopy`; uses `slices-info.txt`,
+writes `parts4-final-info.txt` and the desktop README),
+`zipbuild/check_parts4.py` (checks zip CRC, sizes, README zip-size match, gz entry
+sha256, extracts `zipbuild/update-binary-p{1..4}.sh`).  Obsolete >4 GiB single-zip
+and parser test files were removed.

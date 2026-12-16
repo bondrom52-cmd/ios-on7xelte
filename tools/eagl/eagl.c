@@ -119,6 +119,8 @@ typedef GLDEBUGPROC GLDEBUGPROCKHR;
 #define GL_EXTENSIONS                   0x1f03
 #define GL_TEXTURE_BINDING_2D           0x8069
 #define GL_BGRA                         0x80e1
+#define GL_RGB10_A2                     0x8059
+#define GL_UNSIGNED_INT_2_10_10_10_REV  0x8368
 #define GL_INFO_LOG_LENGTH              0x8b84
 #define GL_COMPILE_STATUS               0x8b81
 #define GL_LINK_STATUS                  0x8b82
@@ -909,6 +911,17 @@ internal_format(GLenum internal, GLenum format)
 	return format == GL_BGRA && internal == GL_RGBA ? GL_BGRA : internal;
 }
 
+/*
+ * 'w30r': Apple's kCVPixelFormatType_30RGBLEPackedWideGamut, ten bits a channel packed into a
+ * word (red in the low bits: R bits 0-9, G 10-19, B 20-29, the top two unused). The GPU's
+ * driver addresses such a surface's memory as PIPE_FORMAT_R10G10B10X2_UNORM.
+ */
+static bool
+surface_rgb10(IOSurfaceRef surface)
+{
+	return IOSurfaceGetPixelFormat(surface) == 0x77333072u && IOSurfaceGetPlaneCount(surface) == 0;
+}
+
 static unsigned
 bytes_a_pixel(GLenum format, GLenum type)
 {
@@ -940,8 +953,9 @@ surface_mirrored(struct eagl *e, struct image *image)
 	IOSurfaceRef surface = image->surface;
 	GLint bound = 0;
 
-	if (!blit_targets || !share_surfaces || !image->target || image->alpha_first ||
-	    image->format != GL_BGRA || image->type != GL_UNSIGNED_BYTE || image->plane != 0 ||
+	if (!blit_targets || !share_surfaces || !image->target || image->alpha_first || image->plane != 0 ||
+	    !((image->format == GL_BGRA && image->type == GL_UNSIGNED_BYTE) ||
+	      (surface_rgb10(surface) && image->format == GL_RGBA && image->type == GL_UNSIGNED_INT_2_10_10_10_REV)) ||
 	    (size_t)image->width != IOSurfaceGetWidth(surface) || (size_t)image->height != IOSurfaceGetHeight(surface)) {
 		return false;
 	}
@@ -967,8 +981,10 @@ static bool
 surface_shared(struct eagl *e, struct image *image)
 {
 	IOSurfaceRef surface = image->surface;
+	bool format_ok = (image->format == GL_BGRA && image->type == GL_UNSIGNED_BYTE) ||
+	    (surface_rgb10(surface) && image->format == GL_RGBA && image->type == GL_UNSIGNED_INT_2_10_10_10_REV);
 
-	if (!share_surfaces || image->invert || image->alpha_first || image->format != GL_BGRA || image->type != GL_UNSIGNED_BYTE ||
+	if (!share_surfaces || image->invert || image->alpha_first || !format_ok ||
 	    image->plane != 0 || (size_t)image->width != IOSurfaceGetWidth(surface) ||
 	    (size_t)image->height != IOSurfaceGetHeight(surface) ||
 	    !hakios_gl_surface_texture(e->gl, IOSurfaceGetID(surface))) {
@@ -978,7 +994,7 @@ surface_shared(struct eagl *e, struct image *image)
 			    (const char *)&(uint32_t){ OSSwapInt32(IOSurfaceGetPixelFormat(surface)) }, IOSurfaceGetWidth(surface),
 			    IOSurfaceGetHeight(surface), !share_surfaces ? "sharing off; " : "", image->invert ? "turned over; " : "",
 			    image->alpha_first ? "alpha first; " : "",
-			    image->format != GL_BGRA || image->type != GL_UNSIGNED_BYTE ? "not BGRA bytes; " : "",
+			    !format_ok ? "not BGRA bytes or RGB10 words; " : "",
 			    image->plane != 0 ? "a plane; " : "",
 			    (size_t)image->width != IOSurfaceGetWidth(surface) || (size_t)image->height != IOSurfaceGetHeight(surface) ?
 			    "a part of it; " : "(the library refused)");
@@ -1196,13 +1212,16 @@ target_to_surface(struct eagl *e, struct image *image)
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, image->texture, 0);
 	if (IOSurfaceLock(surface, 0, NULL) == 0) {
 		base = IOSurfaceGetBaseAddress(surface);
+		GLenum format = surface_rgb10(surface) ? GL_RGBA : GL_BGRA;
+		GLenum type = surface_rgb10(surface) ? GL_UNSIGNED_INT_2_10_10_10_REV : GL_UNSIGNED_BYTE;
+
 		glPixelStorei(GL_PACK_ROW_LENGTH, (GLint)(row / 4));
 		glPixelStorei(GL_PACK_ALIGNMENT, 4);
 		if (!image->invert) {
-			glReadPixels(0, 0, image->width, image->height, GL_BGRA, GL_UNSIGNED_BYTE, base);
+			glReadPixels(0, 0, image->width, image->height, format, type, base);
 		} else {
 			for (GLsizei y = 0; y < image->height; y++) {
-				glReadPixels(0, y, image->width, 1, GL_BGRA, GL_UNSIGNED_BYTE, base + row * (size_t)(image->height - 1 - y));
+				glReadPixels(0, y, image->width, 1, format, type, base + row * (size_t)(image->height - 1 - y));
 			}
 		}
 		glPixelStorei(GL_PACK_ROW_LENGTH, 0);
@@ -1230,8 +1249,8 @@ mirror_to_texture(struct eagl *e, struct image *image)
 	if (!fill || image->mirror == 0) {
 		return false;
 	}
-	glTexImage2D(GL_TEXTURE_2D, 0, (GLint)internal_format(GL_BGRA, GL_BGRA), image->width, image->height, 0, GL_BGRA,
-	    GL_UNSIGNED_BYTE, NULL);
+	glTexImage2D(GL_TEXTURE_2D, 0, (GLint)internal_format(image->internal, image->format), image->width, image->height, 0,
+	    image->format, image->type, NULL);
 	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
 	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
 	if (e->reader == 0) {
@@ -4531,6 +4550,13 @@ my_texImageIOSurface(id self, SEL selector, IOSurfaceRef surface, unsigned long 
 		say("hakios-gl: -texImageIOSurface: target %#lx, texture %d: not done\n", target, texture);
 		return NO;
 	}
+	if (surface_rgb10(surface)) {
+		/* ten bits a channel in a word: shown as RGB10_A2 whatever the caller calls it */
+		internal = GL_RGB10_A2;
+		format = GL_RGBA;
+		type = GL_UNSIGNED_INT_2_10_10_10_REV;
+		plane = 0;
+	}
 	if ((image = image_new(e, (GLuint)texture, surface)) == NULL) {
 		/*
 		 * No room in the table even after letting go of what could be (image_room()): the
@@ -4599,9 +4625,10 @@ my_attachImage(id self, SEL selector, unsigned long target, IOSurfaceRef surface
 	/*
 	 * 'b3a8' (CoreAnimation's own display surfaces on iOS 16) has two planes; the picture is
 	 * plane 0, blue-first 32-bit pixels, which is what the kernel's GPU driver describes.
+	 * 'w30r' is 10:10:10 in a word (surface_rgb10()).
 	 */
 	if (target != GL_TEXTURE_2D || texture == 0 || IOSurfaceGetBytesPerElement(surface) != 4 ||
-	    !((planes == 0 && (pixels == 'BGRA' || pixels == 0)) || (planes == 2 && pixels == 'b3a8'))) {
+	    !((planes == 0 && (pixels == 'BGRA' || pixels == 0 || pixels == 'w30r')) || (planes == 2 && pixels == 'b3a8'))) {
 		say("hakios-gl: -attachImage: target %#lx, texture %d, an IOSurface of '%.4s' (%zu planes): not done\n", target,
 		    texture, (const char *)&(uint32_t){ __builtin_bswap32(pixels) }, planes);
 		return NO;
@@ -4609,9 +4636,11 @@ my_attachImage(id self, SEL selector, unsigned long target, IOSurfaceRef surface
 	if ((image = image_new(e, (GLuint)texture, surface)) == NULL) {
 		/* (no room, as above: what the surface holds now, once, and nothing drawn reaches it) */
 		struct image once = {
-			.texture = (GLuint)texture, .surface = surface, .to = GL_TEXTURE_2D, .internal = GL_BGRA, .format = GL_BGRA,
-			.type = GL_UNSIGNED_BYTE, .invert = inverted, .alpha_first = pixels == 0,
-			.width = (GLsizei)IOSurfaceGetWidth(surface), .height = (GLsizei)IOSurfaceGetHeight(surface),
+			.texture = (GLuint)texture, .surface = surface, .to = GL_TEXTURE_2D,
+			.internal = pixels == 'w30r' ? GL_RGB10_A2 : GL_BGRA, .format = pixels == 'w30r' ? GL_RGBA : GL_BGRA,
+			.type = pixels == 'w30r' ? GL_UNSIGNED_INT_2_10_10_10_REV : GL_UNSIGNED_BYTE, .invert = inverted,
+			.alpha_first = pixels == 0, .width = (GLsizei)IOSurfaceGetWidth(surface),
+			.height = (GLsizei)IOSurfaceGetHeight(surface),
 		};
 
 		surface_to_texture(e, &once);
@@ -4625,8 +4654,14 @@ my_attachImage(id self, SEL selector, unsigned long target, IOSurfaceRef surface
 	image->invert = inverted;
 	image->width = (GLsizei)IOSurfaceGetWidth(surface);
 	image->height = (GLsizei)IOSurfaceGetHeight(surface);
-	image->internal = image->format = GL_BGRA;
-	image->type = GL_UNSIGNED_BYTE;
+	if (pixels == 'w30r') {
+		image->internal = GL_RGB10_A2;
+		image->format = GL_RGBA;
+		image->type = GL_UNSIGNED_INT_2_10_10_10_REV;
+	} else {
+		image->internal = image->format = GL_BGRA;
+		image->type = GL_UNSIGNED_BYTE;
+	}
 	/*
 	 * A surface with no pixel format is memory CoreAnimation has made a surface around: a
 	 * picture to be shown, as an application has drawn it. Those that come this way are mostly
@@ -4639,7 +4674,7 @@ my_attachImage(id self, SEL selector, unsigned long target, IOSurfaceRef surface
 	 * there being no pixel format.
 	 */
 	image->wrapped = image->alpha_first = pixels == 0;
-	note_format("IOSurface attached", GL_BGRA, GL_BGRA, GL_UNSIGNED_BYTE, image->width, image->height);
+	note_format("IOSurface attached", image->internal, image->format, image->type, image->width, image->height);
 	/*
 	 * What is attached is as often read as drawn into (a picture CoreAnimation has made a surface
 	 * around, to be shown): a texture that is not the surface's memory starts with what the surface holds.

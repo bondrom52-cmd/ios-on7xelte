@@ -169,7 +169,7 @@
  }
  #endif
  
-@@ -79,7 +116,7 @@
+@@ -79,7 +120,7 @@
  struct pipe_resource *
  osmesa_surface_resource(struct pipe_screen *screen, uint32_t surface)
  {
@@ -178,7 +178,7 @@
     struct hakios_drm_surface s = { .surface = surface };
     struct pipe_resource templ = {
        .target = PIPE_TEXTURE_2D,
-@@ -118,7 +155,7 @@
+@@ -118,7 +160,7 @@
     struct sw_winsys *winsys;
     struct pipe_screen *screen;
  

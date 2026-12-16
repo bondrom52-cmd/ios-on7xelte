@@ -262,7 +262,7 @@ Only in b2/src/gallium/frontends/osmesa: osmesa.c.orig
    soversion : host_machine.system() == 'windows' ? '' : '8',
 --- a/src/gallium/targets/osmesa/osmesa_target.c
 +++ b/src/gallium/targets/osmesa/osmesa_target.c
-@@ -26,6 +26,88 @@
+@@ -26,6 +26,92 @@
  
  #include "sw/null/null_sw_winsys.h"
  
@@ -333,8 +333,12 @@ Only in b2/src/gallium/frontends/osmesa: osmesa.c.orig
 +   if (gpu_fd < 0 || hakios_drm_surface(gpu_fd, &s) != 0)
 +      return NULL;
 +   if (!((s.pixel_format == 0x42475241 /* 'BGRA' */ && s.planes == 0) ||
-+         (s.pixel_format == 0x62336138 /* 'b3a8' */ && s.planes == 2)))
++         (s.pixel_format == 0x62336138 /* 'b3a8' */ && s.planes == 2) ||
++         (s.pixel_format == 0x77333072 /* 'w30r' */ && s.planes == 0)))
 +      return NULL;
++   /* 'w30r' is ten bits a channel packed into a word, red in the low bits: R10G10B10X2_UNORM */
++   if (s.pixel_format == 0x77333072)
++      templ.format = PIPE_FORMAT_R10G10B10X2_UNORM;
 +   /* (the surface comes in as Linux's buffers come in by file descriptor: see hakios-drm) */
 +   templ.width0 = s.width;
 +   templ.height0 = s.height;
@@ -351,7 +355,7 @@ Only in b2/src/gallium/frontends/osmesa: osmesa.c.orig
  
  struct pipe_screen *
  osmesa_create_screen(void);
-@@ -37,6 +119,12 @@
+@@ -37,6 +123,12 @@
     struct sw_winsys *winsys;
     struct pipe_screen *screen;
  

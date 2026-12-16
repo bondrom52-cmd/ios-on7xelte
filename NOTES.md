@@ -2296,3 +2296,25 @@ and parser test files were removed.
   49875039550 succeeds pack `boot_v42.img` from its kernel with `Cpus=8 Usb=3 -NoSpam`
   and args v34 set + `a5log=1 on7input=1 on7touch=1 on7tsp=1` (no GPU args), flash,
   verify touch alignment and check the IO slow stall drop.
+
+### 2026-12-16 (night): 'b3a8' zero-copy fix; Andeveloperlab branch checked
+
+- The user pointed at `Andeveloperlab/ios-on7xelte` branch `on7xelte/fix-7870-addresses`
+  (`df71ae7`, "GPU working but no Metal").  Checked out as `refs/remotes/andeveloperlab/fix-7870`:
+  relative to the common base `86db964` it only adds `tools/mk-on7put-ci-patch.py`, a
+  `mesa_run` input in `xnu.yml` that embeds the `gpu-userland` artifact through on7put,
+  and `0201-on7xelte-on7put-mkdirs.patch`.  Its `tools/eagl` and `tools/mesa` are the
+  original on7xelte versions (which already have our port's zero-copy path); no different
+  GPU algorithm.  Their display is the 1242x2208 mode; our j7velte @2x surfaces are
+  CoreAnimation's `'b3a8'` 2-plane 828x1472, which eagl's `-attachImage:` and Mesa's
+  `osmesa_surface_resource()` refused.
+- `d498e87` (ios `j7velte`): both checks now accept `planes == 0 && ('BGRA' || 0)` or
+  `planes == 2 && 'b3a8'` (plane 0 is blue-first 32-bit pixels; bpe 4 still required).
+  Mesa run `49885141106` (mesa.yml, artifact `gpu-userland`) queued for the new
+  `libon7gl.dylib`/`libOSMesa.8.dylib`.
+- xnu run `49875039550` was cancelled after 41 min stuck in Deps (runner hang), then
+  rerun queued for `boot_v42.img` (0214/0215/0216).  Both runs queued on macos-15-intel
+  at 19:33Z.  After the mesa artifact: `make_tail.ps1 -MesaRun 49885141106`, flash the
+  tail, then boot with `on7tail=1 on7put=1 on7gl=1 on7mali=2 on7malistep=8` and watch
+  for `-attachImage ... 'b3a8'` accepted, `ON7 MALI: ... surface ... is buffer`, and
+  frames "drawn in place"/"shown by the host".

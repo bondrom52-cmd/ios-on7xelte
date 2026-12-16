@@ -70,12 +70,15 @@ jobs:
 
       - name: Deps
         run: |
-          brew install jq gum bash cmake ninja
-          # build.sh only checks that xcodes exists (Xcode is preinstalled); no bottle on macOS 14
-          # (and /usr/local/bin may not exist on arm64 runners)
+          # The runner image already ships jq, cmake, ninja, xcodes and Xcode.
+          # brew install hung for 40+ minutes on 2026-12-16 (runner 1000000189/197),
+          # so do not call brew here. gum is only used by build.sh's interactive
+          # menu, which MACOS_VERSION skips; a no-op stub satisfies its guard.
           sudo mkdir -p /usr/local/bin
           printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
-          sudo chmod +x /usr/local/bin/xcodes
+          printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/gum >/dev/null
+          sudo chmod +x /usr/local/bin/xcodes /usr/local/bin/gum
+          command -v jq cmake ninja bash
           sw_vers
           ls -d /Applications/Xcode*.app
           XC=$(ls -d /Applications/Xcode_*.app | sort -V | head -1)

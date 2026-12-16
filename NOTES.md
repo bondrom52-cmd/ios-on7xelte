@@ -2365,3 +2365,29 @@ and parser test files were removed.
   Next: when run `49897197789` succeeds build `boot_v43.img`/`boot_v43g.img` with
   0217, flash `boot_v43g.img`, boot, pull log and check Panfrost stays active, no
   `pt pool 512/512`, touch coords in 1080x1920, IO slow/AKS reduced.
+
+### 2026-12-16 (night): w30r 10-bit surfaces, new GPU tail staged, CI Deps hang worked around
+
+- `'w30r'` = Apple 30RGBLEPackedWideGamut (R bits 0-9, G 10-19, B 20-29, top 2
+  bits unused) -> Mesa `PIPE_FORMAT_R10G10B10X2_UNORM`.  Userland commits `003da32`
+  (eagl accepts/imports/draws w30r with `GL_RGBA`/`GL_UNSIGNED_INT_2_10_10_10_REV`)
+  and `720b7a7` (osmesa EGLImage internalformat `GL_RGB10_A2` so ES3 accepts it as
+  a render target).  Mesa run `49905860317` succeeded; tail
+  `tmp-payload\on7tail-49905860317.bin` (11,887,616 bytes, sha256
+  `E502744A1CE08AF39FEFBBD67946CED8E31CC03E9261967850E36E8C741FBD90`) built via
+  `make_tail.ps1 -MesaRun 49905860317`.
+- Phone in OrangeFox recovery: new tail written to J7WIN + 20 GiB and read-back
+  verified (md5 `e40b4ae1fa0a7300e1bfc04785f84a7c`).  BOOT still `boot_v41g.img`.
+- CI xnu `Deps` step (`brew install jq gum bash cmake ninja`) hung for 42 min on
+  runner 1000000189 and again on 1000000197; cancelled runs `49900669420`,
+  `49907606647`, `49909024538`, `49909186895`.  Workflow `f0ef410` drops brew:
+  macos-15 image already has jq/cmake/ninja/xcodes; stubs `gum` and `xcodes`.
+  Push run `49911671700` (`j7velte`, `macos-15-intel`, head `f0ef410`) Deps done in
+  12 s, Build in progress.  It contains 0217 and also 0218 (inactive unless
+  `a5recover=SECONDS` is passed).
+- **0218** (`b983b3d`, `0218-a5xelte-auto-recovery-timer.patch`): `a5recover=SECONDS`
+  boot arg starts a kernel thread in `a5xelte_usb_start()` that sleeps SECONDS then
+  calls `ud_reset(A5_REASON_RECOVERY, "auto-recovery")`; PMU mapped early if NULL.
+  Pushed as branch `v44` too (commit `b983b3d`), not yet built/tested.
+- Next: when `finish_v43.log` says `READY v43=... v43g=...`, flash `boot_v43g.img`
+  with the already-staged tail, boot, use 8+ min, return to recovery, pull log.

@@ -1,0 +1,54 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -99,6 +99,12 @@
+  * fills 1242x2208 at about one pixel per clock, which made the GPU frames
+  * 20-30 ms; @2x has 56% fewer pixels. MobileGestalt reads the scale from
+  * IODeviceTree:/chosen/display-scale, set to 2 here before it runs.
++ *
++ * 0221: 414x736 @2x is not a real iPhone (the 8 Plus is 414x736 @3x, the
++ * 6/7/8 are 375x667 @2x), so UIKit still fell back to the red
++ * "rdar://45025538" status bar.  Boot-arg sweetfb_mode=750x1334 presents
++ * 375x667 points @2x (iPhone 6/7/8) instead, stretched to the 720x1280
++ * panel; same display-scale=2 property.  sweetfb_2x stays as fallback.
+  */
+ #if defined(ARM64_BOARD_CONFIG_A5XELTE)
+ #define SWEET_FB_LOGICAL_W              1242
+@@ -2418,7 +2424,37 @@
+ #if defined(SWEET_FB_SCALE)
+ 	int twox = 0;
+ 	PE_parse_boot_argn("sweetfb_2x", &twox, sizeof(twox));
+-	if (!native && twox) {
++	char mode[24];
++	uint32_t modeW = 0, modeH = 0;
++	if (PE_parse_boot_argn("sweetfb_mode", mode, sizeof(mode))) {
++		const char *p = mode;
++		while (*p >= '0' && *p <= '9') {
++			modeW = modeW * 10 + (uint32_t)(*p - '0');
++			p++;
++		}
++		if (*p == 'x' || *p == 'X') {
++			p++;
++			while (*p >= '0' && *p <= '9') {
++				modeH = modeH * 10 + (uint32_t)(*p - '0');
++				p++;
++			}
++		}
++	}
++	if (!native && modeW != 0 && modeH != 0) {
++		fLogicalW = modeW;
++		fLogicalH = modeH;
++		IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
++		if (chosen != NULL) {
++			uint32_t two = 2;
++			OSData *d = OSData::withBytes(&two, sizeof(two));
++			if (d != NULL) {
++				chosen->setProperty("display-scale", d);
++				d->release();
++			}
++			chosen->release();
++		}
++		IOLog("SWEET FB: mode %ux%u @2x, stretched to the panel\n", fLogicalW, fLogicalH);
++	} else if (!native && twox) {
+ 		fLogicalW = SWEET_FB_LOGICAL_W * 2 / 3;
+ 		fLogicalH = SWEET_FB_LOGICAL_H * 2 / 3;
+ 		IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);

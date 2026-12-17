@@ -1,0 +1,22 @@
+--- a/osfmk/vm/vm_compressor_backing_store.h
++++ b/osfmk/vm/vm_compressor_backing_store.h
+@@ -53,13 +53,14 @@
+ 
+ #endif /* !XNU_TARGET_OS_OSX */
+ 
+-#if defined(XNU_TARGET_OS_OSX)
+-#define SWAP_VOLUME_NAME        "/System/Volumes"
+-#define SWAP_FILE_NAME          SWAP_VOLUME_NAME "/VM/swapfile"
+-#else
++/*
++ * 0225: this kernel is compiled with -DXNU_TARGET_OS_OSX, which selected
++ * /System/Volumes/VM/swapfile.  The iOS root has no /System/Volumes, only
++ * /private/var/vm, so every boot ended in "Failed to open swap file 2" and
++ * a SIGKILL storm under memory pressure.  Always use the iOS location.
++ */
+ #define SWAP_VOLUME_NAME        "/private/var"
+ #define SWAP_FILE_NAME          SWAP_VOLUME_NAME "/vm/swapfile"
+-#endif
+ 
+ #define SWAPFILENAME_LEN        (int)(strlen(SWAP_FILE_NAME))
+ 

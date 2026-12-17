@@ -1,0 +1,50 @@
+--- a/bsd/dev/a5xelte_emmc.c
++++ b/bsd/dev/a5xelte_emmc.c
+@@ -1696,13 +1696,17 @@
+ 		}
+ 		uint64_t pos = total - flushed >= A5_LOG_SIZE ? total - A5_LOG_SIZE : flushed;
+ 		int error = 0;
+-		lck_mtx_lock(&a5xelte_emmc_lock);
+ 		while (pos < total && !error) {
+ 			/*
+ 			 * 0215: whole runs of sectors per CMD25.  One CMD24 per sector
+ 			 * takes tens of milliseconds each, so a flush held
+ 			 * a5xelte_emmc_lock for seconds and every file read in the
+ 			 * system waited behind it.
++			 *
++			 * 0223: take the lock per run, not for the whole flush.  A
++			 * flush of the 4 MiB ring is many 64 KiB runs; holding the
++			 * lock across all of them still stalled reads for seconds
++			 * whenever the log filled quickly (on7gl frame/shader lines).
+ 			 */
+ 			uint64_t base = pos & ~511ull;
+ 			uint32_t block = (uint32_t)((base % A5_LOG_SIZE) / 512u);
+@@ -1719,6 +1723,7 @@
+ 				break;
+ 			}
+ 			memcpy(chunk, emmc_log_ring + (size_t)block * 512u, (size_t)n * 512u);
++			lck_mtx_lock(&a5xelte_emmc_lock);
+ 			int merror = emmc_write_multi((uint32_t)lba, n, chunk);
+ 			if (merror) {
+ 				printf("A5XELTE LOG: CMD25 failed (%d), single sectors\n", merror);
+@@ -1727,6 +1732,7 @@
+ 					error = emmc_write_sector((uint32_t)(lba + k), chunk + (size_t)k * 512u);
+ 				}
+ 			}
++			lck_mtx_unlock(&a5xelte_emmc_lock);
+ 			pos = base + (uint64_t)n * 512u;
+ 		}
+ 		if (!error) {
+@@ -1736,9 +1742,10 @@
+ 			};
+ 			memset(sector, 0, sizeof(sector));
+ 			memcpy(sector, &h, sizeof(h));
++			lck_mtx_lock(&a5xelte_emmc_lock);
+ 			error = emmc_write_sector((uint32_t)emmc_log_first_lba, sector);
+-		}
+-		lck_mtx_unlock(&a5xelte_emmc_lock);
++			lck_mtx_unlock(&a5xelte_emmc_lock);
++		}
+ 		if (error) {
+ 			printf("A5XELTE LOG: write failed (%d), stopping\n", error);
+ 			return;

@@ -1,0 +1,17 @@
+--- a/osfmk/vm/vm_compressor_backing_store.c
++++ b/osfmk/vm/vm_compressor_backing_store.c
+@@ -167,6 +167,14 @@
+ 
+ #define VM_MAX_SWAP_FILE_NUM            100
+ #define VM_SWAPFILE_DELAYED_TRIM_MAX    128
++/*
++ * 0222: the kernel is built with -DXNU_TARGET_OS_OSX, so the !OSX branch above
++ * (which defines these for CONFIG_JETSAM) is not compiled.  Provide the same
++ * limits here so vm_compressor_swap_init_swap_file_limit() builds with jetsam.
++ */
++#define VM_MAX_SWAP_FILE_SWAP_ENABLED_NUM (4ULL * (1ULL << 30) / MAX_SWAP_FILE_SIZE)
++#define VM_MIN_SWAP_FILE_SWAP_ENABLED_NUM (4ULL * (1ULL << 30) / MAX_SWAP_FILE_SIZE)
++#define VM_SWAP_MIN_VOLUME_CAPACITY (128ULL * (1ULL << 30))
+ 
+ #define VM_SWAP_SHOULD_DEFRAGMENT()     (((vm_swap_force_defrag == TRUE) || (c_swappedout_sparse_count > (vm_swapfile_total_segs_used / 4))) ? 1 : 0)
+ #define VM_SWAP_SHOULD_PIN(_size)       (vm_swappin_avail > 0 && vm_swappin_avail >= (int64_t)(_size))

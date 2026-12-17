@@ -1,0 +1,123 @@
+--- a/bsd/dev/a5xelte_emmc.c
++++ b/bsd/dev/a5xelte_emmc.c
+@@ -453,7 +453,12 @@
+ 		command |= CMD_HOLD;
+ 	}
+ 	emmc_wr(EMMC_CMD, command);
+-	uint64_t limit = 4000000ull * count;
++	/*
++	 * 0224: bound how long a stuck write can hold a5xelte_emmc_lock.  A
++	 * 64 KiB CMD25 used to spin up to 512M poll iterations on a timeout;
++	 * these limits still leave seconds of margin for a healthy card.
++	 */
++	uint64_t limit = 2000000ull + 200000ull * count;
+ 	for (uint64_t i = 0;; i++) {
+ 		pending = emmc_rd(EMMC_RINTSTS);
+ 		if (pending & INT_ERRORS) {
+@@ -507,7 +512,7 @@
+ 			error = EIO;
+ 			break;
+ 		}
+-		if (i == 40000000ull) {
++		if (i == 8000000ull) {
+ 			printf("A5XELTE eMMC: CMD25 card busy after data lba=%u n=%u rint=%x\n",
+ 				lba, count, pending);
+ 			error = ETIMEDOUT;
+@@ -1686,16 +1691,25 @@
+ emmc_log_thread(__unused void *arg, __unused wait_result_t wr)
+ {
+ 	uint64_t flushed = 0, seq = 0;
++	uint32_t fails = 0;
+ 	uint8_t sector[512];
+ 	static uint8_t chunk[EMMC_MULTI_MAX * 512u];
+ 	for (;;) {
+-		(void)tsleep(&emmc_log_chan, PZERO, "a5log", hz * 10);
++		/*
++		 * 0224: flush more often and never give up.  A single failed
++		 * write used to end this thread, and with it every log line
++		 * after that point (v43q: header stayed at flush #1, 10.2 s,
++		 * for the whole session).  Short intervals also make each
++		 * flush a single small run.
++		 */
++		(void)tsleep(&emmc_log_chan, PZERO, "a5log", hz * 2);
+ 		uint64_t total = os_atomic_load(&emmc_log_total, relaxed);
+ 		if (total == flushed) {
+ 			continue;
+ 		}
+ 		uint64_t pos = total - flushed >= A5_LOG_SIZE ? total - A5_LOG_SIZE : flushed;
+ 		int error = 0;
++		unsigned busy = 0;
+ 		while (pos < total && !error) {
+ 			/*
+ 			 * 0215: whole runs of sectors per CMD25.  One CMD24 per sector
+@@ -1723,17 +1737,40 @@
+ 				break;
+ 			}
+ 			memcpy(chunk, emmc_log_ring + (size_t)block * 512u, (size_t)n * 512u);
+-			lck_mtx_lock(&a5xelte_emmc_lock);
+-			int merror = emmc_write_multi((uint32_t)lba, n, chunk);
+-			if (merror) {
+-				printf("A5XELTE LOG: CMD25 failed (%d), single sectors\n", merror);
+-				emmc_stop_transmission();
+-				for (uint32_t k = 0; k < n && !error; k++) {
+-					error = emmc_write_sector((uint32_t)(lba + k), chunk + (size_t)k * 512u);
++			int merror = 0;
++			if (busy < 50) {
++				lck_mtx_lock(&a5xelte_emmc_lock);
++				merror = emmc_write_multi((uint32_t)lba, n, chunk);
++				if (merror == EBUSY) {
++					/* Card still programming; let it settle. */
++					lck_mtx_unlock(&a5xelte_emmc_lock);
++					busy++;
++					(void)tsleep(&emmc_log_chan, PZERO, "a5logb", 2);
++					continue;
+ 				}
+-			}
+-			lck_mtx_unlock(&a5xelte_emmc_lock);
+-			pos = base + (uint64_t)n * 512u;
++				if (merror) {
++					emmc_stop_transmission();
++					for (uint32_t k = 0; k < n; k++) {
++						int serr = emmc_write_sector((uint32_t)(lba + k),
++						    chunk + (size_t)k * 512u);
++						if (serr) {
++							error = serr;
++							break;
++						}
++					}
++				}
++				lck_mtx_unlock(&a5xelte_emmc_lock);
++				if (merror) {
++					printf("A5XELTE LOG: CMD25 failed (%d) lba=%u n=%u, single sectors %s\n",
++					    merror, (uint32_t)lba, n, error ? "failed" : "ok");
++				}
++			} else {
++				error = EBUSY;
++			}
++			if (!error) {
++				pos = base + (uint64_t)n * 512u;
++				busy = 0;
++			}
+ 		}
+ 		if (!error) {
+ 			struct a5_log_header h = {
+@@ -1747,8 +1784,17 @@
+ 			lck_mtx_unlock(&a5xelte_emmc_lock);
+ 		}
+ 		if (error) {
+-			printf("A5XELTE LOG: write failed (%d), stopping\n", error);
+-			return;
++			fails++;
++			if (fails == 1 || (fails % 25) == 0) {
++				printf("A5XELTE LOG: flush failed (%d) at %llu of %llu (fail #%u), retrying\n",
++				    error, pos, total, fails);
++			}
++			(void)tsleep(&emmc_log_chan, PZERO, "a5loge", hz);
++			continue;       /* keep flushed; retry from there */
++		}
++		if (fails) {
++			printf("A5XELTE LOG: flush recovered after %u failures\n", fails);
++			fails = 0;
+ 		}
+ 		flushed = total;
+ 	}

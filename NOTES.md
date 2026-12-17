@@ -2391,3 +2391,32 @@ and parser test files were removed.
   Pushed as branch `v44` too (commit `b983b3d`), not yet built/tested.
 - Next: when `finish_v43.log` says `READY v43=... v43g=...`, flash `boot_v43g.img`
   with the already-staged tail, boot, use 8+ min, return to recovery, pull log.
+
+### 2026-12-17 (afternoon): v43g log pulled: GPU stable + w30r accepted; lag cause = default clocks
+
+- `boot_v43g.img` (0217 + old tail upgraded to w30r tail `on7tail-49905860317.bin`)
+  booted and ran to 939 s; log `logs\a5log-20261217-124628.txt` (3330 lines):
+  no panic, no `pt pool 512/512`, no CRASH of backboardd/SpringBoard (only
+  driverkitd/assetsd at 20/335 s as before), 660+ eagl frames, 49 shaders / 46
+  programs, `8 IOSurfaces were the textures' memory, 0 had to be copied`.
+  `'w30r'` accepted at 490.2 s (`surface 9 828x1472 fmt 0x77333072` ->
+  `buffer 533`, `-attachImage: texture 274 ... a texture, copied into its
+  memory by the GPU`), frame 640/660 draw into it. `SWEET FB: stat` present
+  avg 7.6 ms, flush every 2 ticks, scaled 1.
+- Speed numbers (during active touch/animation 274-333 s): ~20 ms per steady
+  frame at 343 MHz GPU (0.5-0.7 ms CPU submit, **~14 ms glFinish wait for the
+  GPU**, 3-4 ms copy-out), 100 frames / 2.35 s = ~42 fps; heavy frames (50-140
+  draws) 51-109 ms; first frames after UI starts 0.5-0.9 s for shader compiles.
+- **Lag root cause: clocks were never raised.** The boot args from finish_v43
+  have no `a5cpufreq=`/`a5gpufreq=`; kernel log `ON7 MALI: ... GPU clock
+  ~342 MHz` (bootloader default 343 MHz) and CPU clusters left at 902 MHz.
+  `a5xelte_dvfs.c` only raises them when those boot args are passed (tick 10
+  GPU, tick 20 CPU). 0195 measured 1001 MHz GPU 2.5-2.9x faster than 343.
+- Built `boot_v43p.img` from the same kernel run 49911671700 with v43g args +
+  `a5cpufreq=1482 a5gpufreq=1001`, sha256 `0D8099388647C366DF9DB4B49D2CF9711F4D60B4380B6E7D504BFC35464A3A9F`
+  (33,554,432 B); flashing next. Expect `USB> gpufreq: a5gpufreq=1001` /
+  `USB> cpufreq: a5cpufreq=1482` and `GPU clock ~1001 MHz` in the next log.
+- Still open after clocks: present cost (7.6 ms at 902 MHz, CPU scale on 4
+  threads), `sweetfb_hz=30` caps panel updates at 30 Hz (vsyncs 600/10 s =
+  60 Hz), shader compile stalls on first use, heavy frames, remaining
+  SpringBoard issues (wallpaper, Control Center, Settings icons, red bar).
